@@ -78,6 +78,7 @@ body.driving .leaflet-top.leaflet-right{top:var(--turn,0px)}body.driving .leafle
 .talk{display:flex;flex-wrap:wrap;gap:8px}.btn{display:inline-flex;align-items:center;min-height:46px;padding:6px 16px;border-radius:8px;background:var(--blue);color:#fff;font-weight:700;text-decoration:none}.versus .soft{margin:0;font-size:15px}
 #tripText{width:100%;height:220px;font:15px/1.4 inherit;border-radius:8px;padding:10px}
 dialog{border:0;border-radius:14px;padding:22px 20px;width:min(520px,calc(100vw - 24px));max-height:92vh;overflow:visible;background:var(--blue);color:#fff}dialog::backdrop{background:#000a}
-dialog h2{font-size:26px;font-weight:800;line-height:1.1}#ownTowns{display:grid;gap:12px}#ownMore{justify-self:start;border-width:1px}#ownGo{background:#c8202f;border-color:#c8202f}#ownGo:disabled{opacity:.6}#ownMsg:empty{display:none}#ownMsg{font-weight:600}
+dialog h2{font-size:26px;font-weight:800;line-height:1.1}#ownTowns{display:grid;gap:12px}#ownMore{justify-self:start;border-width:1px}#ownGo,#stayGo{background:#c8202f;border-color:#c8202f}#ownGo:disabled,#stayGo:disabled{opacity:.6}#ownMsg:empty,#stayMsg:empty{display:none}#ownMsg,#stayMsg{font-weight:600}
 .routes>.talk{margin-top:10px}.plain{border-color:transparent;color:var(--link);text-decoration:underline}
 dialog:has(.place:nth-child(4)){overflow:auto}
+.add{margin:24px 0}.add .soft{margin:6px 0 0}.here{display:block;margin-top:8px;background:#00427a;border-color:#00427a;color:#fff;font-size:15px;min-height:44px}.night>button{justify-self:start;border-width:1px}

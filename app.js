@@ -9,6 +9,8 @@
   let trip = null;             // {route, series, along, label}
   let nights = {}, nightsFor = ''; // per-night times, and the trip they belong to
   let owns = [];               // the person's own routes for this trip: lists of towns to go through
+  let stays = [], staysRev = 0; // nights the person added: {name, region, lat, lon, nights}
+  let chosen = '';              // which of their own routes was picked, to restore after a reload
   let versus = null; // the route being weighed against the chosen one
   let picks = {}, run = 0, map, layers;
 
@@ -22,14 +24,14 @@
   const FIELDS = ['breakMin', 'units', 'maxDrive', 'stopBy', 'resume'];
 
   function save() {
-    try { localStorage.setItem(KEY, JSON.stringify({ places, leave: $('leave').value, overnight: $('overnight').checked, nights, nightsFor, owns, f: FIELDS.map(i => $(i).value) })); } catch {}
+    try { localStorage.setItem(KEY, JSON.stringify({ places, leave: $('leave').value, overnight: $('overnight').checked, nights, nightsFor, owns, stays, chosen, f: FIELDS.map(i => $(i).value) })); } catch {}
   }
   function load() {
     $('leave').value = nextHour();
     try {
       const s = JSON.parse(localStorage.getItem(KEY));
       if (!s) return;
-      places = s.places; nights = s.nights || {}; nightsFor = s.nightsFor || ''; owns = s.owns || []; $('overnight').checked = s.overnight;
+      places = s.places; nights = s.nights || {}; nightsFor = s.nightsFor || ''; owns = s.owns || []; stays = s.stays || []; chosen = s.chosen || ''; $('overnight').checked = s.overnight;
       FIELDS.forEach((id, i) => $(id).value = s.f[i]);
       if ($('stopBy').selectedIndex < 0) $('stopBy').value = '20:00';
       if (s.leave > localValue(new Date())) $('leave').value = s.leave;
@@ -158,7 +160,7 @@
       trip = makeTrip(o.routes[0], places, series, route);
       trip.group = { list: [trip], state: 'loading' };
       const key = places.map(p => p.lat.toFixed(2) + ',' + p.lon.toFixed(2)).join(';');
-      if (key !== nightsFor) { nights = {}; owns = []; nightsFor = key; }
+      if (key !== nightsFor) { nights = {}; owns = []; chosen = ''; nightsFor = key; stays = stays.filter(w => P.match(route, w.lat, w.lon).off < NEAR); }
       picks = {}; save(); say();
       $('empty').hidden = true; $('main').hidden = false;
       render(true); loadAlerts(trip); findRoutes(trip, o.routes.slice(1), [...places]);
@@ -210,20 +212,23 @@
     for (const t of g.list) if (!t.own) t.name = P.routeName(t.along, g.list.filter(o => o !== t).map(o => o.along), t.route.total);
     g.state = failed && g.list.length === 1 ? 'failed' : 'done';
     render(g.list.length > 1);
-    for (const towns of [...owns]) if (current()) await addOwn(towns, g).catch(() => {});
+    for (const towns of [...owns]) if (current()) {
+      const t = await addOwn(towns, g, true).catch(() => null);
+      if (t && chosen === JSON.stringify(towns) && trip === main) { trip = t; render(); }
+    }
     for (const t of g.list) if (t !== main && current()) await loadAlerts(t, 15);
   }
   // A route through towns the person picked. Returns the new route, or throws a message to show.
-  async function addOwn(towns, g) {
+  async function addOwn(towns, g, force) {
     const main = g.list[0], pts = [main.from, ...towns, main.to];
     let j;
     try { j = await getJSON(OSRM + pts.map(p => p.lon.toFixed(5) + ',' + p.lat.toFixed(5)).join(';') + '?overview=full&geometries=geojson&annotations=duration,distance', 'route'); }
     catch (e) { if (e.data && e.data.code === 'NoRoute') throw new Error('There’s no driving route through those places.'); throw e; }
     const route = P.buildRoute(j.routes[0]), twin = g.list.find(o => Math.abs(o.route.total - route.total) < 300 && P.overlap(route, o.route) > .98);
-    if (twin) throw new Error(`That follows the same roads as the route ${twin.name ? 'via ' + twin.name : 'you have now'}. Pick a town on a different road.`);
+    if (twin && !force) throw new Error(`That follows the same roads as the route ${twin.name ? 'via ' + twin.name : 'you have now'}. Pick a town on a different road.`);
     const series = await forecast(route, 24);
     if (!trip || trip.group !== g) throw new Error('The trip changed. Try again.');
-    const names = towns.map(p => p.name.split(',')[0]), t = { ...makeTrip(j.routes[0], pts, series, route), group: g, own: towns };
+    const names = towns.filter(p => !p.shape).map(p => p.name.split(',')[0]), t = { ...makeTrip(j.routes[0], pts, series, route), group: g, own: towns };
     t.name = names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names[0];
     g.list.push(t); render(!document.body.classList.contains('driving')); loadAlerts(t, 15);
     return t;
@@ -273,7 +278,7 @@
     if (g.state === 'loading') return '<p class="soft">Looking for other routes to compare…</p>' + ownHtml();
     if (g.list.length < 2) return `<p class="soft">${g.state === 'failed' ? 'Other routes couldn’t be loaded. ' + (g.why || 'Plan the trip again to retry.') : 'No other sensible route found.'} Add your own to compare.</p>${ownHtml()}`;
     const rows = g.list.map((t, k) => {
-      const p = P.plan(t.route, o, x => tzAt(x, t), t.along, t === trip ? picks : {}), r = P.rate(p, t.series);
+      const p = planFor(t, o, t === trip ? picks : {}), r = P.rate(p, t.series);
       return { t, k, p, r, al: t.alerts ? alertsFor(p, t).filter(a => /Warning/.test(a.event)) : [] };
     });
     const cur = rows.find(r => r.t === trip), clear = rows.filter(r => !r.r.missing), 
@@ -297,7 +302,7 @@
     const { t, p, al } = row, f = P.facts(p, t.series), stamp = (u, x) => fmt(u, tzAt(x, t), { weekday: 'short' }) + ' ' + clock(u, tzAt(x, t));
     const place = x => { const q = P.at(t.route, x), n = P.nameAt(q.lat, q.lon, TOWNS); return n ? n.name + ', ' + n.region : 'open road'; };
     const runs = f.runs.map(r => r.n === 1 ? `${r.label} near ${place(r.t0)}, ${stamp(r.utc0, r.t0)}` : `${r.label} from ${place(r.t0)} to ${place(r.t1)}, ${stamp(r.utc0, r.t0)} to ${clock(r.utc1, tzAt(r.t1, t))}`);
-    return { t, p, f, runs, place, stamp, warn: [...new Set(al.map(a => a.event))], nights: p.days.length - 1, score: f.cost + 10 * new Set(al.map(a => a.event)).size };
+    return { t, p, f, runs, place, stamp, warn: [...new Set(al.map(a => a.event))], nights: nightsOf(p), score: f.cost + 10 * new Set(al.map(a => a.event)).size };
   }
   // What a does better than b, most important first.
   function strengths(a, b) {
@@ -425,17 +430,98 @@
     for (const h of [-6, -3, 0, 3, 6, 12, 24]) {
       const leave = o.leave + h * H;
       if (h && leave < now - 600) continue;
-      const p = P.plan(trip.route, { ...o, leave }, tzAt, trip.along, h ? {} : picks), r = P.rate(p, trip.series);
+      const p = planFor(trip, { ...o, leave }, h ? {} : picks), r = P.rate(p, trip.series);
       if (h && r.missing) continue;
       rows.push({ h, leave, p, r });
     }
     return rows;
   }
+  const NEAR = 8; // km: closer than this counts as on the route
+  const nightsOf = p => p.days.reduce((n, d) => n + (d.night ? d.night.nights || 1 : 0), 0);
+  // The person's nights that this route passes, placed along it.
+  function staysOn(t) {
+    if (t.staysRev !== staysRev) {
+      t.stays = stays.map(w => { const m = P.match(t.route, w.lat, w.lon); return { ...w, src: w, t: m.t, off: m.off, id: 'stay' }; }).filter(w => w.off < NEAR);
+      t.staysRev = staysRev;
+    }
+    return t.stays;
+  }
+  const planFor = (t, o, pk = {}) => P.plan(t.route, { ...o, stays: staysOn(t) }, x => tzAt(x, t), t.along, pk);
+  // Change the added nights, keeping each night's own times with the place they were set for.
+  function changeStays(fn) {
+    const before = planFor(trip, options(), picks).days, old = nights;
+    fn(); staysRev++; picks = {}; nights = {};
+    const after = planFor(trip, options()).days.filter(d => d.night);
+    for (const k in old) {
+      const at = before[k] && before[k].to, d = after.reduce((a, b) => !a || Math.abs(b.to - at) < Math.abs(a.to - at) ? b : a, null);
+      if (d && Math.abs(d.to - at) < H) nights[d.night.index] = old[k];
+    }
+    save(); render();
+  }
+  async function addStay(place, count) {
+    const mine = trip, m = P.match(mine.route, place.lat, place.lon);
+    if ([mine.from, mine.to].some(p => P.km(p.lat, p.lon, place.lat, place.lon) < NEAR)) throw new Error('That’s where your trip starts or ends. Pick a place in between.');
+    if (stays.some(w => P.km(w.lat, w.lon, place.lat, place.lon) < NEAR)) throw new Error('You already have a night there. Change how many nights in its blue box.');
+    const w = { name: place.name.split(',')[0], region: place.region || place.name.split(',').slice(1).join(',').trim(), lat: place.lat, lon: place.lon, nights: count, spot: !!place.spot };
+    let made = null, towns;
+    if (m.off >= NEAR) { // off the route: go through it, keeping the rest of the way as it is
+      const main = mine.group.list[0], hold = mine === main ? [] : P.shapePoints(mine.route, main.route, 0, mine.route.total);
+      const low = x => x.spot ? x.name[0].toLowerCase() + x.name.slice(1) : x.name;
+      const kept = staysOn(mine).filter(q => !mine.stops.some(z => P.km(z.lat, z.lon, q.lat, q.lon) < NEAR)).map(q => ({ name: low(q), lat: q.lat, lon: q.lon, t: q.t }));
+      const seq = [...mine.stops, ...kept, ...hold].sort((a, b) => a.t - b.t), all = [mine.from, ...seq, mine.to], far = (a, b) => P.km(a.lat, a.lon, b.lat, b.lon);
+      let spot = 0, least = Infinity; // slot it in where it adds the least driving
+      for (let i = 0; i < all.length - 1; i++) { const add = far(all[i], w) + far(w, all[i + 1]) - far(all[i], all[i + 1]); if (add < least) { least = add; spot = i; } }
+      seq.splice(spot, 0, { name: low(w), lat: w.lat, lon: w.lon });
+      towns = seq.map(({ name, lat, lon, shape }) => shape ? { lat, lon, shape } : { name, lat, lon });
+      made = await addOwn(towns, mine.group, true);
+      if (P.match(made.route, w.lat, w.lon).off >= NEAR) { mine.group.list = mine.group.list.filter(t => t !== made); render(); throw new Error('There’s no road close to that spot. Pick somewhere nearer a road.'); }
+      if (trip !== mine) throw new Error('The route changed. Try again.');
+    }
+    changeStays(() => { stays.push(w); if (made) { trip = made; owns.push(towns); chosen = JSON.stringify(towns); } });
+    const n = document.querySelector(`[data-stay="${stays.indexOf(w)}"]`); if (n) n.scrollIntoView({ block: 'center' });
+  }
+  function staysHtml(o) {
+    const off = stays.filter(w => !staysOn(trip).some(q => q.src === w));
+    return `<section class="add"><button type="button" id="addStay">Add a night anywhere</button><p class="soft">Or tap any spot on the map.</p>${off.map(w => `<p>Your night in ${esc(w.name)} isn’t on this route. <button type="button" class="plain" data-unstay="${stays.indexOf(w)}">Remove it</button></p>`).join('')}</section>`;
+  }
+  let stayAt = '';
+  suggest($('stayPlace'), (i, v) => { stayAt = v; }, (i, p) => { stayAt = p; });
+  $('stayCancel').onclick = () => $('stay').close();
+  function openStay() { stayAt = ''; $('st0').value = ''; $('stayNights').value = '1'; $('stayMsg').textContent = ''; $('stay').showModal(); $('st0').focus(); }
+  $('stayForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    const msg = t => { $('stayMsg').textContent = t; };
+    $('stayGo').disabled = true; msg('Working it into your trip…');
+    try {
+      let p = stayAt;
+      if (typeof p === 'string') {
+        if (!p.trim()) throw new Error('Enter where you want to sleep.');
+        const r = await search(p.trim());
+        if (!r.length) throw new Error(`No place found for “${p.trim()}”. Check the spelling, or try a nearby city.`);
+        p = r[0];
+      }
+      await addStay(p, +$('stayNights').value); $('stay').close();
+      document.querySelector(`[data-stay="${stays.length - 1}"]`)?.scrollIntoView({ block: 'center' });
+    } catch (x) { msg(x.message); }
+    finally { $('stayGo').disabled = false; }
+  });
+  // Map popups offer the town if there is one, or else the exact spot.
+  function spotHtml(lat, lon) {
+    const n = P.nameAt(lat, lon, TOWNS), town = n && n.d < NEAR;
+    const p = town ? { name: n.name, region: n.region, lat: n.lat, lon: n.lon } : { name: n ? 'Your spot near ' + n.name : 'Your spot', region: n ? n.region : '', lat, lon, spot: true };
+    return `<button type="button" class="here" data-spot="${esc(JSON.stringify(p))}">Spend a night ${town ? 'in ' + esc(n.name) : 'here'}</button>`;
+  }
+  async function onSpot(e) {
+    const b = e.target.closest('[data-spot]'); if (!b) return;
+    b.disabled = true; b.textContent = 'Working it in…';
+    try { await addStay(JSON.parse(b.dataset.spot), 1); map.closePopup(); } catch (x) { b.textContent = x.message; }
+  }
+
   // Would a slightly longer day (up to 3 h more, 12 h at most) save a night?
   function saveNight(o, plan) {
     if (!o.overnight || plan.days.length < 2) return null;
     for (let h = o.maxDrive + 1; h <= Math.min(12, o.maxDrive + 3); h++) {
-      const p = P.plan(trip.route, { ...o, maxDrive: h }, tzAt, trip.along);
+      const p = planFor(trip, { ...o, maxDrive: h });
       if (p.days.length < plan.days.length) return { h, p };
     }
     return null;
@@ -453,7 +539,7 @@
   // Where a day's drive goes: the stops passed that day, then the overnight town or destination.
   function dayTargets(d) {
     const end = d.night ? { ...P.at(trip.route, d.to), ...(d.night.town || {}), name: d.night.town ? d.night.town.name + ', ' + d.night.town.region : 'Tonight’s stop' } : trip.to;
-    return [...trip.stops.filter(s => s.t > d.from && s.t < d.to), end];
+    return [...trip.stops.filter(s => s.t > d.from + 120 && s.t < d.to - 120), end];
   }
   // On a route that isn't the fastest, add points that keep directions on it.
   function shaped(d, gap) {
@@ -471,13 +557,14 @@
 
   const time12 = v => { const [h, m] = v.split(':').map(Number); return `${h % 12 || 12}:${pad(m)} ${h < 12 ? 'AM' : 'PM'}`; };
   // The three settings for one night. Ids are stable so focus survives a redraw.
-  function nightControls(n) {
+  function nightControls(n, limits) {
     const i = n.index, s = n.set, opt = (v, label, cur) => `<option value="${v}"${String(v) === String(cur) ? ' selected' : ''}>${label}</option>`;
     const times = Array.from({ length: 48 }, (_, k) => pad(k >> 1) + (k % 2 ? ':30' : ':00'));
     if (s.resume && !times.includes(s.resume)) { times.push(s.resume); times.sort(); }
     const sel = (key, label, body) => `<label>${label}<select id="${key}${i}" data-own="${key}" data-n="${i}">${body}</select></label>`;
-    return `<div class="own">${sel('maxDrive', 'Most driving this day', Array.from({ length: 22 }, (_, k) => opt(k + 3, k + 3 + ' hours', s.maxDrive)).join(''))}
-      ${sel('stopBy', 'Off the road by', opt('', 'Any time', s.stopBy) + times.map(t => opt(t, time12(t), s.stopBy)).join(''))}
+    const count = n.stay ? `<label>How many nights<select data-count="${stays.indexOf(n.stay.src)}" id="count${i}">${[1, 2, 3, 4, 5, 6, 7].map(k => opt(k, k, n.nights)).join('')}</select></label>` : '';
+    return `<div class="own">${count}${!limits ? '' : sel('maxDrive', 'Most driving this day', Array.from({ length: 22 }, (_, k) => opt(k + 3, k + 3 + ' hours', s.maxDrive)).join(''))}
+      ${!limits ? '' : sel('stopBy', 'Off the road by', opt('', 'Any time', s.stopBy) + times.map(t => opt(t, time12(t), s.stopBy)).join(''))}
       ${sel('resume', 'Back on the road at', times.map(t => opt(t, time12(t), s.resume)).join(''))}</div>`;
   }
   function setNight(n, key, value) {
@@ -493,8 +580,8 @@
 
   function render(fit) {
     if (!trip || !$('leave').value || !$('resume').value) return;
-    const o = options(), plan = P.plan(trip.route, o, tzAt, trip.along, picks), r = P.rate(plan, trip.series);
-    const endTz = tzAt(trip.route.total), startTz = tzAt(0), nights = plan.days.length - 1, rests = plan.days.reduce((s, d) => s + d.arrive - d.leave - (d.to - d.from), 0);
+    const o = options(), plan = planFor(trip, o, picks), r = P.rate(plan, trip.series);
+    const endTz = tzAt(trip.route.total), startTz = tzAt(0), nights = nightsOf(plan), rests = plan.days.reduce((s, d) => s + d.arrive - d.leave - (d.to - d.from), 0);
     const pts = [];
     const near = p => { const n = P.nameAt(p.lat, p.lon, TOWNS); return n ? (n.d < 8 ? '' : 'Near ') + n.name + ', ' + n.region : 'Open road'; };
 
@@ -505,7 +592,7 @@
         const pos = P.at(trip.route, c.t), w = P.weatherAt(trip.series, c.t, c.utc), hz = P.hazard(w), tz = tzAt(c.t);
         const prevTz = i ? tzAt(d.points[i - 1].t) : (di ? tz : null);
         let name = c.t === 0 ? trip.from.name : c.t >= trip.route.total ? trip.to.name : c.end && d.night && d.night.town ? d.night.town.name + ', ' + d.night.town.region : di && c.start && plan.days[di - 1].night.town ? plan.days[di - 1].night.town.name + ', ' + plan.days[di - 1].night.town.region : near(pos);
-        const via = trip.stops.filter(s => !passed.has(s) && s.t > (i ? d.points[i - 1].t : d.from - 1) && s.t <= c.t);
+        const via = trip.stops.filter(s => !passed.has(s) && s.t > (i ? d.points[i - 1].t : d.from - 1) && s.t <= c.t && !(d.night && s.t > d.to - 120));
         via.forEach(s => passed.add(s));
         const k = pts.push({ ...pos, w, hz, name, utc: c.utc, tz }) - 1;
         if (hz.level > 1 && (!worstPt || P.rank(hz) > P.rank(worstPt.hz))) worstPt = pts[k];
@@ -519,17 +606,19 @@
       let night = '';
       if (d.night) {
         const n = d.night, pos = P.at(trip.route, d.to), nw = nightWeather({ t: d.to, arrive: d.arrive, resume: n.resume });
-        const label = n.town ? `${n.town.name}, ${n.town.region}` : near(pos), q = n.town ? 'hotels near ' + label : `hotels near ${pos.lat.toFixed(4)},${pos.lon.toFixed(4)}`;
+        const label = n.town ? [n.town.name, n.town.region].filter(Boolean).join(', ') : near(pos), q = n.town && !n.town.spot ? 'hotels near ' + label : `hotels near ${pos.lat.toFixed(4)},${pos.lon.toFixed(4)}`;
         const morning = P.weatherAt(trip.series, d.to, n.resume);
-        night = `<section class="night"><h3>Sleep in ${esc(label)}</h3><dl><div><dt>Arrive</dt><dd>${clock(d.arrive, n.tz)}</dd></div><div><dt>Leave ${fmt(n.resume, n.tz, { weekday: 'long' })}</dt><dd>${clock(n.resume, n.tz)}</dd></div><div><dt>Time off the road</dt><dd>${dur(Math.round((n.resume - d.arrive) / 900) * 900)}</dd></div>
+        night = `<section class="night"${n.stay ? ` data-stay="${stays.indexOf(n.stay.src)}"` : ''}><h3>${n.town && n.town.spot ? 'Sleep at ' + esc(label[0].toLowerCase() + label.slice(1)) : 'Sleep in ' + esc(label)}</h3><dl><div><dt>Arrive</dt><dd>${clock(d.arrive, n.tz)}</dd></div><div><dt>Leave ${fmt(n.resume, n.tz, { weekday: 'long' })}</dt><dd>${clock(n.resume, n.tz)}</dd></div><div><dt>Time off the road</dt><dd>${dur(Math.round((n.resume - d.arrive) / 900) * 900)}</dd></div>
           ${nw ? `<div><dt>Overnight low</dt><dd>${deg(nw.low)}</dd></div><div><dt>Overnight weather</dt><dd>${nw.worst.level ? nw.worst.label : nw.wet >= 30 ? nw.wet + '% chance of precipitation' : 'Quiet'}</dd></div>` : ''}${morning ? `<div><dt>When you leave</dt><dd>${deg(morning.temp)}, ${(CODES[morning.code] || 'mixed').toLowerCase()}</dd></div>` : ''}</dl>
           ${n.options.length > 1 ? `<label>Stop somewhere else<select id="n${n.index}" data-night="${n.index}">${n.options.map(w => `<option value="${esc(w.id)}"${n.town && w.id === n.town.id ? ' selected' : ''}>${esc(w.name + ', ' + w.region)}: arrive ${clock(d.leave + P.wall(w.t - d.from, o.breakMin * 60), tzAt(w.t))}</option>`).join('')}</select></label>` : ''}
           ${n.town ? '' : '<p>No town sits close to the road here. Check for lodging before you rely on this stop.</p>'}
           ${n.auto ? `<p>${n.byHours ? `Chosen to keep this day within ${n.set.maxDrive} hours of driving.` : `Chosen to get you off the road by ${time12(n.set.stopBy)}.`}</p>` : ''}
-          ${nightControls(n)}
+          ${nightControls(n, o.overnight)}
+          ${n.over > 300 ? `<p>This is ${dur(n.over)} past your limit for the day, because you chose it.</p>` : ''}
+          ${n.stay ? `<button type="button" data-unstay="${stays.indexOf(n.stay.src)}">Remove this night</button>` : ''}
           <a href="https://www.google.com/maps/search/${encodeURIComponent(q)}" target="_blank" rel="noopener">Find hotels here</a></section>`;
       }
-      return `<section class="day"><h3>${nights ? `Day ${di + 1}: ` : ''}${dayName(d.leave, tzAt(d.from))}</h3><p>${dist(b.km - a.km)}, ${dur(d.to - d.from)} of driving</p>${o.overnight && o.nights[di] ? `<p class="mine">This day has its own times. <button type="button" data-reset="${di}">Use the usual times</button></p>` : ''}<div class="drive"><button type="button" data-drive="${di}">Start driving</button><a href="${esc(gmaps(d))}" target="_blank" rel="noopener">Open in Google Maps</a></div><ol class="hours">${rows}</ol>${night}</section>`;
+      return `<section class="day"><h3>${nights ? `Day ${di + 1}: ` : ''}${dayName(d.leave, tzAt(d.from))}</h3><p>${dist(b.km - a.km)}, ${dur(d.to - d.from)} of driving</p>${o.nights[di] && (o.overnight || d.night) ? `<p class="mine">This day has its own times. <button type="button" data-reset="${di}">Use the usual times</button></p>` : ''}<div class="drive"><button type="button" data-drive="${di}">Start driving</button><a href="${esc(gmaps(d))}" target="_blank" rel="noopener">Open in Google Maps</a></div><ol class="hours">${rows}</ol>${night}</section>`;
     }).join('');
 
     const ch = leaveChoices(o), cur = ch.find(c => !c.h), less = saveNight(o, plan), wasOpen = $('cmp')?.open;
@@ -543,6 +632,7 @@
       ${worstPt ? `<p class="warn ${worstPt.hz.level < 3 ? 'care' : ''}">Watch for ${worstPt.hz.label.toLowerCase()} around ${esc(worstPt.name.replace(/^Near /, ''))}, ${fmt(worstPt.utc, worstPt.tz, { weekday: 'long' })} at ${clock(worstPt.utc, worstPt.tz)}.</p>` : r.missing < r.n ? '<p>No rough weather in the forecast for the hours you’re driving.</p>' : ''}
       ${r.missing ? `<p>${r.missing === r.n ? 'This trip is' : 'Part of this trip is'} outside the 16-day forecast. Check again closer to the day.</p>` : ''}${less ? `<p class="less"><button type="button" data-max="${less.h}">Drive up to ${less.h} hours a day</button> to save a night and arrive ${fmt(less.p.arrive, endTz, { weekday: 'long' })} at ${clock(less.p.arrive, endTz)}.</p>` : ''}${alertHtml(plan)}</section>${routesHtml(o)}
       ${ch.length > 1 ? `<details class="leave" id="cmp"${wasOpen ? ' open' : ''}><summary>${best !== cur && !cur.r.missing && best.r.cost < cur.r.cost ? `Leaving ${fmt(best.leave, startTz, { weekday: 'long' })} at ${clock(best.leave, startTz)} looks better` : 'Compare departure times'}</summary><div class="opts">${ch.map(c => `<button type="button" data-leave="${c.leave}" aria-pressed="${!c.h}"><span>${fmt(c.leave, startTz, { weekday: 'short' })} ${clock(c.leave, startTz)}<small>Arrive ${fmt(c.p.arrive, endTz, { weekday: 'short' })} ${clock(c.p.arrive, endTz)}</small></span><span>${c.r.missing ? 'Forecast incomplete' : c.r.rough ? `${c.r.worst.label}<small>${c.r.rough} rough ${c.r.rough > 1 ? 'hours' : 'hour'}</small>` : c.r.worst.label || 'Clear going'}</span></button>`).join('')}</div></details>` : ''}
+      ${staysHtml(o)}
       ${days}`;
     drawMap(plan, pts, fit);
   }
@@ -553,6 +643,12 @@
       L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(map);
       layers = L.layerGroup().addTo(map);
       Radar.add(map);
+      map.on('click', e => {
+        if (document.body.classList.contains('driving')) return;
+        const { lat, lng } = e.latlng.wrap(), n = P.nameAt(lat, lng, TOWNS);
+        L.popup().setLatLng(e.latlng).setContent(`<b>${n ? (n.d < NEAR ? '' : 'Near ') + esc(n.name + ', ' + n.region) : 'This spot'}</b>${spotHtml(lat, lng)}`).openOn(map);
+      });
+      $('map').addEventListener('click', onSpot);
     }
     layers.clearLayers();
     const css = l => { const e = document.createElement('i'); e.style.color = col(l); document.body.append(e); const c = getComputedStyle(e).color; e.remove(); return c; };
@@ -565,7 +661,7 @@
       for (let u = 0; u < t.route.total + sg; u += sg) { const p = P.at(t.route, u); l.push([p.lat, p.lon]); }
       bounds.extend(l);
       L.polyline(l, { color: '#fff', weight: 9, interactive: false }).addTo(layers);
-      L.polyline(l, { color: '#5b6670', weight: 5 }).addTo(layers).on('click', () => pickRoute(k)).bindTooltip('Via ' + esc(t.name || 'route ' + (k + 1)) + '. Tap to use this route.', { sticky: true });
+      L.polyline(l, { color: '#5b6670', weight: 5, bubblingMouseEvents: false }).addTo(layers).on('click', () => pickRoute(k)).bindTooltip('Via ' + esc(t.name || 'route ' + (k + 1)) + '. Tap to use this route.', { sticky: true });
     });
     L.polyline(line, { color: '#fff', weight: 9 }).addTo(layers);
     // Colour each stretch by the weather at the checkpoint nearest to it.
@@ -576,8 +672,8 @@
       L.polyline(s, { color: C[pts[i].hz.level], weight: 5 }).addTo(layers);
     }
     pts.forEach((p, k) => {
-      p.m = L.circleMarker([p.lat, p.lon], { radius: 6, color: '#fff', weight: 2, fillColor: C[p.hz.level], fillOpacity: 1 }).addTo(layers)
-        .bindPopup(`<b>${esc(p.name)}</b><br>${clock(p.utc, p.tz)}${p.w ? `, ${deg(p.w.temp)}, ${(CODES[p.w.code] || 'mixed').toLowerCase()}` : ''}`);
+      p.m = L.circleMarker([p.lat, p.lon], { radius: 6, color: '#fff', weight: 2, fillColor: C[p.hz.level], fillOpacity: 1, bubblingMouseEvents: false }).addTo(layers)
+        .bindPopup(`<b>${esc(p.name)}</b><br>${clock(p.utc, p.tz)}${p.w ? `, ${deg(p.w.temp)}, ${(CODES[p.w.code] || 'mixed').toLowerCase()}` : ''}${spotHtml(p.lat, p.lon)}`);
     });
     const pin = (lat, lon, txt, cls, title) => L.marker([lat, lon], { title, icon: L.divIcon({ className: 'pin ' + cls, html: txt, iconSize: [30, 30] }) }).addTo(layers);
     trip.stops.forEach(s => pin(s.lat, s.lon, '•', '', s.name));
@@ -589,7 +685,7 @@
   }
 
   function pickRoute(k) {
-    trip = trip.group.list[k]; picks = {}; render();
+    trip = trip.group.list[k]; picks = {}; chosen = trip.own ? JSON.stringify(trip.own) : ''; save(); render();
     if (!trip.alerts) loadAlerts(trip);
   }
 
@@ -600,17 +696,19 @@
   // A very long day can't fit before an evening cut-off, so lift it. It can be set again.
   $('maxDrive').addEventListener('change', () => { if (+$('maxDrive').value > 14) $('stopBy').value = ''; });
   ['leave', 'overnight', ...FIELDS].forEach(i => $(i).addEventListener('change', () => { if (i !== 'units') picks = {}; change(); }));
-  $('out').addEventListener('change', e => { if (e.target.id === 'versus') { versus = trip.group.list[+e.target.value]; render(); return $('versus').focus({ preventScroll: true }); } if (e.target.dataset.own) return setNight(+e.target.dataset.n, e.target.dataset.own, e.target.value); if (e.target.dataset.night != null) { const n = +e.target.dataset.night; for (const k in picks) if (+k > n) delete picks[k]; picks[n] = e.target.value; render(); $('n' + n)?.focus(); } });
+  $('out').addEventListener('change', e => { if (e.target.dataset.count != null) { const id = e.target.id, w = stays[+e.target.dataset.count], v = +e.target.value; changeStays(() => { w.nights = v; }); return $(id)?.focus({ preventScroll: true }); } if (e.target.id === 'versus') { versus = trip.group.list[+e.target.value]; render(); return $('versus').focus({ preventScroll: true }); } if (e.target.dataset.own) return setNight(+e.target.dataset.n, e.target.dataset.own, e.target.value); if (e.target.dataset.night != null) { const n = +e.target.dataset.night; for (const k in picks) if (+k > n) delete picks[k]; picks[n] = e.target.value; render(); $('n' + n)?.focus(); } });
   $('out').addEventListener('click', e => {
     if (e.target.dataset.drive != null) {
       const d = drawMap.plan.days[+e.target.dataset.drive];
       return Nav.start({ map, planLayers: layers, targets: shaped(d), tripRoute: trip.route, getJSON, forecast, OSRM, icon, deg, clock, us, col, CODES, esc, tz: tzAt(d.to) });
     }
     if (e.target.id === 'addOwn') return openOwn();
+    if (e.target.id === 'addStay') return openStay();
+    if (e.target.dataset.unstay != null) { const i = +e.target.dataset.unstay; changeStays(() => stays.splice(i, 1)); return $('addStay').focus({ preventScroll: true }); }
     if (e.target.dataset.drop != null) {
       const g = trip.group, t = g.list[+e.target.dataset.drop];
       g.list = g.list.filter(q => q !== t); owns = owns.filter(w => w !== t.own); if (versus === t) versus = null;
-      if (trip === t) { trip = g.list[0]; picks = {}; }
+      if (trip === t) { trip = g.list[0]; picks = {}; chosen = ''; }
       save(); render(); return $('addOwn').focus({ preventScroll: true });
     }
     if (e.target.id === 'copyTrip') {

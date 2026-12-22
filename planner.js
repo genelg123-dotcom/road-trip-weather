@@ -236,6 +236,8 @@
   }
 
   // o.nights: {dayIndex: {maxDrive, stopBy, resume}} overrides the general settings for one day.
+  // o.stays: places the person chose to sleep, [{t, name, region, lat, lon, nights}]. They count even with
+  // overnight off, and may run up to 1.5 h past the day's limit rather than force a stop just before.
   // o: {leave, overnight, maxDrive (h), stopBy, resume, breakMin}; picks: {nightIndex: townId}
   function plan(route, o, tzAt, along, picks = {}) {
     const brk = (o.breakMin || 0) * 60, days = [], total = route.total;
@@ -252,7 +254,16 @@
           budget = Math.min(left, s.maxDrive * H, Math.max(H / 2, driveIn(until - now, brk)));
         }
       }
-      if (left - budget < 1) {
+      const stay = (o.stays || []).filter(w => w.t > pos + 60 && w.t < total - 60 && w.t <= pos + budget + (o.overnight ? 1.5 * H : 0)).sort((a, b) => a.t - b.t)[0];
+      if (stay) {
+        const arrive = now + wall(stay.t - pos, brk), tz = tzAt(stay.t);
+        let resume = nextClock(arrive + (own.resume ? 3 : 6) * H, s.resume, tz);
+        for (let i = 1; i < (stay.nights || 1); i++) resume = nextClock(resume + 12 * H, s.resume, tz);
+        days.push({ from: pos, to: stay.t, leave: now, arrive, night: { index: n, town: stay, stay, nights: stay.nights || 1, options: [], auto: false, set: s, over: Math.max(0, stay.t - pos - budget), resume, tz } });
+        pos = stay.t; now = resume;
+        continue;
+      }
+      if (left - budget < H / 2) { // finish rather than stop within half an hour of the end
         days.push({ from: pos, to: total, leave: now, arrive: now + wall(left, brk) });
         break;
       }

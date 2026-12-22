@@ -57,6 +57,14 @@
   <p id="ownMsg" role="status"></p>
   <div class="talk"><button id="ownGo">Compare this route</button><button type="button" id="ownCancel">Cancel</button></div>
 </form></dialog>
+<dialog id="stay" aria-labelledby="stayTitle"><form id="stayForm" autocomplete="off">
+  <h2 id="stayTitle">Add a night</h2>
+  <p>Pick anywhere you like. If it’s off your route, the drive will go through it.</p>
+  <div id="stayPlace"><div class="place"><label for="st0">Sleep in</label><input id="st0" data-i="0" placeholder="City or ZIP code" role="combobox" aria-expanded="false" aria-controls="sts0" autocomplete="off"><ul class="sug" id="sts0" role="listbox" hidden></ul></div></div>
+  <label>How many nights<select id="stayNights"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option></select></label>
+  <p id="stayMsg" role="status"></p>
+  <div class="talk"><button id="stayGo">Add this night</button><button type="button" id="stayCancel">Cancel</button></div>
+</form></dialog>
 <footer>
   <p>Drive times don’t include live traffic or road closures. Check local alerts before you leave.</p>
   <p>Weather by <a href="https://open-meteo.com/">Open-Meteo</a>. US alerts by the <a href="https://www.weather.gov/">National Weather Service</a>. Routes by <a href="https://project-osrm.org/">OSRM</a>. Radar by <a href="https://mesonet.agron.iastate.edu/">Iowa Environmental Mesonet</a>. Map data © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>. Towns from <a href="https://www.geonames.org/">GeoNames</a>.</p>

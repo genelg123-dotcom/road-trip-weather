@@ -68,4 +68,13 @@ const ser = [{ t: 0, tz: 'America/Denver', time: col(i => T0 + i * H), temp: col
   code: col(i => i >= 8 && i <= 10 ? 73 : 3), wind: col(() => 10), gust: col(i => i === 12 ? 70 : 20), vis: col(() => 9000), day: col(i => i < 11 ? 1 : 0) }];
 const fx = P.facts(P.plan(route, { ...o, overnight: false, breakMin: 0 }, tz, []), ser);
 assert.deepEqual(fx.runs.map(r => [r.label, r.n]), [['Snow', 3], ['Strong gusts', 1]]); assert.equal(fx.low.v, -12); assert.equal(fx.winter, 3); assert.equal(fx.dark, 15);
+p = P.plan(route, { ...o, maxDrive: 9.8, stopBy: '', breakMin: 0 }, tz, []); assert.equal(p.days.length, 2); // 20 h: the last 24 min are not worth a third day
+// Nights the person adds anywhere.
+const st = (h, x = {}) => ({ t: h * H, name: 'S' + h, region: 'NE', lat: 40, lon: -100, nights: 1, ...x });
+const names = q => q.days.map(d => d.night && d.night.town ? d.night.town.name : d.night ? 'auto' : 'end');
+p = P.plan(route, { ...o, stays: [st(3)] }, tz, []); assert.deepEqual(names(p), ['S3', 'auto', 'auto', 'end']);
+p = P.plan(route, { ...o, stays: [st(9)] }, tz, []); assert.deepEqual(names(p), ['S9', 'auto', 'end']); assert.equal(Math.round(p.days[0].night.over), H); // just past the limit
+p = P.plan(route, { ...o, stays: [st(11)] }, tz, []); assert.deepEqual(names(p), ['auto', 'S11', 'auto', 'end']);
+p = P.plan(route, { ...o, overnight: false, stays: [st(5, { nights: 3 }), st(12)] }, tz, []); assert.deepEqual(names(p), ['S5', 'S12', 'end']);
+assert.equal(Math.floor((p.days[1].leave - p.days[0].arrive) / 86400), 2); assert.equal(loc(p.days[1].leave, 'America/Chicago'), 8);
 console.log('All planner tests passed');
