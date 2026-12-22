@@ -86,4 +86,11 @@ assert.equal(P.onRoad({ legs: [{ steps: [step('K 4', 40), step('I 80; US 6', 40.
 global.window = { }; require('./vendor/roads.js'); const all = P.parseRoads(window.ROADS_RAW);
 assert.equal(P.pickRoad(all, 39.05, -98.4, 25, 1).road, 'I 70'); assert.equal(P.pickRoad(all, 41.0, -99.5, 60, 1).road, 'I 80');
 assert.deepEqual(P.slotIn([{ lat: 40, lon: -95 }], { lat: 40, lon: -100, x: 1 }, { lat: 40, lon: -105 }, { lat: 40, lon: -86 }).map(q => q.x), [1, undefined]);
+// Getting in at 2 AM must not cost a whole extra day.
+for (const h of [13, 14.5, 16]) {
+  const q = P.plan(route, { ...o, leave: utc('2026-12-23T06:00:00Z') + h * H, maxDrive: 12.5, stopBy: '' }, () => 'America/Chicago', []).days[0], off = (q.night.resume - q.arrive) / H;
+  assert(off >= 6 && off < 8.3, 'rest ' + off); assert(q.night.late);
+}
+p = P.plan(route, { ...o, overnight: false, stays: [st(14, { nights: 2 })], leave: utc('2026-12-23T18:00:00Z') }, () => 'America/Chicago', []);
+assert.equal(loc(p.days[1].leave, 'America/Chicago'), 8); assert.equal(P.parts(p.days[1].leave, 'America/Chicago').day, 25);
 console.log('All planner tests passed');

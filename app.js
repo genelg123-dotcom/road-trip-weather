@@ -633,6 +633,7 @@
           ${n.town ? '' : '<p>No town sits close to the road here. Check for lodging before you rely on this stop.</p>'}
           ${n.auto ? `<p>${n.byHours ? `Chosen to keep this day within ${n.set.maxDrive} hours of driving.` : `Chosen to get you off the road by ${time12(n.set.stopBy)}.`}</p>` : ''}
           ${nightControls(n, o.overnight)}
+          ${n.late ? `<p>You’d get in too late to leave at ${time12(n.set.resume)}, so this gives you 8 hours of rest first.</p>` : ''}
           ${n.over > 300 ? `<p>This is ${dur(n.over)} past your limit for the day, because you chose it.</p>` : ''}
           ${n.stay ? `<button type="button" data-unstay="${stays.indexOf(n.stay.src)}">Remove this night</button>` : ''}
           <a href="https://www.google.com/maps/search/${encodeURIComponent(q)}" target="_blank" rel="noopener">Find hotels here</a></section>`;

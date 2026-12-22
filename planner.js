@@ -284,6 +284,13 @@
     return k * 2 * H + Math.min(2 * H, w - k * block);
   }
 
+  // When to set off again: at the usual time, if that leaves enough rest. If you got in too late for
+  // that, sleep 8 hours and go, rather than wait for the next morning.
+  function restUntil(arrive, clock, tz, least) {
+    const usual = nextClock(arrive, clock, tz);
+    if (usual - arrive >= least * H) return { resume: usual, late: false };
+    return { resume: Math.ceil((arrive + 8 * H) / 900) * 900, late: true };
+  }
   // o.nights: {dayIndex: {maxDrive, stopBy, resume}} overrides the general settings for one day.
   // o.stays: places the person chose to sleep, [{t, name, region, lat, lon, nights}]. They count even with
   // overnight off, and may run up to 1.5 h past the day's limit rather than force a stop just before.
@@ -306,9 +313,9 @@
       const stay = (o.stays || []).filter(w => w.t > pos + 60 && w.t < total - 60 && w.t <= pos + budget + (o.overnight ? 1.5 * H : 0)).sort((a, b) => a.t - b.t)[0];
       if (stay) {
         const arrive = now + wall(stay.t - pos, brk), tz = tzAt(stay.t);
-        let resume = nextClock(arrive + (own.resume ? 3 : 6) * H, s.resume, tz);
-        for (let i = 1; i < (stay.nights || 1); i++) resume = nextClock(resume + 12 * H, s.resume, tz);
-        days.push({ from: pos, to: stay.t, leave: now, arrive, night: { index: n, town: stay, stay, nights: stay.nights || 1, options: [], auto: false, set: s, over: Math.max(0, stay.t - pos - budget), resume, tz } });
+        let { resume, late } = restUntil(arrive, s.resume, tz, own.resume ? 3 : 6);
+        for (let i = 1; i < (stay.nights || 1); i++) { resume = nextClock(resume + 12 * H, s.resume, tz); late = false; }
+        days.push({ from: pos, to: stay.t, leave: now, arrive, night: { index: n, town: stay, stay, nights: stay.nights || 1, options: [], auto: false, set: s, over: Math.max(0, stay.t - pos - budget), resume, late, tz } });
         pos = stay.t; now = resume;
         continue;
       }
@@ -324,11 +331,11 @@
       const town = options.find(w => w.id === picks[n]) || auto;
       const to = town ? town.t : target, arrive = now + wall(to - pos, brk), tz = tzAt(to);
       // Six hours' rest at least, or three when a time was chosen for this very night.
-      const resume = nextClock(arrive + (own.resume ? 3 : 6) * H, s.resume, tz);
+      const { resume, late } = restUntil(arrive, s.resume, tz, own.resume ? 3 : 6);
       // Offer a spread of places, not five suburbs of the same city.
       const shown = [];
       for (const w of [town, ...options]) if (w && shown.length < 6 && !shown.some(q => q.id === w.id || (w !== town && km(q.lat, q.lon, w.lat, w.lon) < 20))) shown.push(w);
-      days.push({ from: pos, to, leave: now, arrive, night: { index: n, town, options: shown.sort((a, b) => a.t - b.t), auto: town === auto, set: s, byHours: budget >= s.maxDrive * H - 60, resume, tz, target } });
+      days.push({ from: pos, to, leave: now, arrive, night: { index: n, town, options: shown.sort((a, b) => a.t - b.t), auto: town === auto, set: s, byHours: budget >= s.maxDrive * H - 60, resume, late, tz, target } });
       pos = to; now = resume;
     }
     // One checkpoint for each hour on the road, plus the start and end of each day.
