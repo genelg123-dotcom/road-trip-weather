@@ -24,7 +24,7 @@ window.Nav = (() => {
   const long = s => { const m = Math.round(s / 60), h = Math.floor(m / 60); return (h ? h + ' h ' : '') + m % 60 + ' min'; };
   function speak(t) {
     if (!voice || !window.speechSynthesis) return;
-    speechSynthesis.cancel();
+    if (speechSynthesis.speaking || speechSynthesis.pending) speechSynthesis.cancel(); // Safari can drop speech that follows a needless cancel
     const u = new SpeechSynthesisUtterance(t.replace(/\bI (\d)/g, 'Interstate $1')); u.lang = 'en-US';
     speechSynthesis.speak(u);
   }

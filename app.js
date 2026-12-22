@@ -750,4 +750,5 @@
   $('example').onclick = () => { places = [{ name: 'Denver, Colorado', lat: 39.73915, lon: -104.9847, tz: 'America/Denver' }, { name: 'Chicago, Illinois', lat: 41.85003, lon: -87.65005, tz: 'America/Chicago' }]; drawPlaces(); loadTrip(); };
 
   load(); drawPlaces(); nightUi();
+  window.appReady = true;
 })();

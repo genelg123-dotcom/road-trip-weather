@@ -1,6 +1,8 @@
 @font-face{font-family:Overpass;src:url(vendor/overpass.woff2) format("woff2");font-weight:100 900;font-display:swap}
-:root{color-scheme:light dark;--blue:#00427a;--deep:#002f59;--bg:light-dark(#fff,#0c151d);--ink:light-dark(#14202b,#edf2f6);--soft:light-dark(#52606d,#a5b3bf);--line:light-dark(#d5dce2,#2b3a47);--panel:light-dark(#edf2f6,#172431);--link:light-dark(#00559c,#8cc4f5);
---l0:light-dark(#2f7fbd,#5aa7e0);--l1:light-dark(#7a8794,#93a2b0);--l2:light-dark(#b45f00,#f0a04b);--l3:light-dark(#c8202f,#ff7480)}
+:root{color-scheme:light dark;--blue:#00427a;--deep:#002f59;--bg:#fff;--ink:#14202b;--soft:#52606d;--line:#d5dce2;--panel:#edf2f6;--link:#00559c;
+--l0:#2f7fbd;--l1:#7a8794;--l2:#b45f00;--l3:#c8202f;-webkit-text-size-adjust:100%;text-size-adjust:100%}
+/* Plain media query rather than light-dark(), which iPhones before iOS 17.5 do not know. */
+@media(prefers-color-scheme:dark){:root{--bg:#0c151d;--ink:#edf2f6;--soft:#a5b3bf;--line:#2b3a47;--panel:#172431;--link:#8cc4f5;--l0:#5aa7e0;--l1:#93a2b0;--l2:#f0a04b;--l3:#ff7480}}
 *{box-sizing:border-box;min-width:0}
 [hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.45 Overpass,"Helvetica Neue",Arial,sans-serif;overflow-x:clip}
@@ -88,3 +90,7 @@ body.picking .leaflet-top{top:var(--pickTop,0px)}body.picking .leaflet-bottom{bo
 #pickTop{background:var(--blue);padding:max(12px,env(safe-area-inset-top)) 16px 12px}#pickTop b{font-size:20px;line-height:1.2;display:block}#pickBar{background:var(--deep);padding:12px 16px max(12px,env(safe-area-inset-bottom));display:grid;gap:10px}
 #pickSum{font-size:17px;font-weight:700}#pick .ctl{grid-template-columns:.7fr .8fr 1.4fr}#pickUse{background:#c8202f;border-color:#c8202f}#pick button:disabled{opacity:.5}
 .tap{background:#c8202f;color:#fff;border:2px solid #fff;border-radius:8px;display:grid;place-items:center;font:700 14px Overpass,Arial;white-space:nowrap;box-shadow:0 1px 5px #0007}
+/* Safari sizes date and time boxes itself and can push them off the screen. */
+input[type=datetime-local],input[type=time]{-webkit-appearance:none;appearance:none;display:block;max-width:100%;text-align:left}input::-webkit-date-and-time-value{text-align:left}
+#trouble{background:#c8202f;color:#fff;padding:14px max(16px,4vw);font-weight:600}
+@media(max-width:600px){label:has(#leave),.row label:first-child:has(input[type=datetime-local]){grid-column:1/-1}}

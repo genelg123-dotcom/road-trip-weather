@@ -6,10 +6,16 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="description" content="Hour-by-hour weather along your drive, with overnight stops worked out for you.">
 <meta name="theme-color" content="#00427a">
-<link rel="icon" href="icon.svg"><link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg"><link rel="apple-touch-icon" href="icon-180.png"><meta name="apple-mobile-web-app-title" content="Road weather"><link rel="manifest" href="manifest.webmanifest">
 <link rel="stylesheet" href="vendor/leaflet.css"><link rel="stylesheet" href="style.css">
 </head>
 <body>
+<p id="trouble" hidden></p>
+<script>
+// Kept in old-style code so it runs even where the app itself can't.
+function trouble(t) { var e = document.getElementById('trouble'); e.textContent = t; e.hidden = false; }
+window.addEventListener('error', function (e) { if (e.message && !window.appReady) trouble('The app couldn\u2019t start on this phone. Update the phone\u2019s software, or open the link in Safari or Chrome. (' + e.message + ')'); });
+</script>
 <header>
   <form id="form" autocomplete="off">
     <h1>Road trip weather</h1>
