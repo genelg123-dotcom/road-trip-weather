@@ -77,3 +77,7 @@ body.driving .leaflet-top.leaflet-right{top:var(--turn,0px)}body.driving .leafle
 .two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:8px}.two>div{background:var(--panel);border-radius:10px;padding:14px 16px}.two ul{margin:2px 0 10px;padding-left:20px}.two li{margin:3px 0}.two p{margin-bottom:10px}
 .talk{display:flex;flex-wrap:wrap;gap:8px}.btn{display:inline-flex;align-items:center;min-height:46px;padding:6px 16px;border-radius:8px;background:var(--blue);color:#fff;font-weight:700;text-decoration:none}.versus .soft{margin:0;font-size:15px}
 #tripText{width:100%;height:220px;font:15px/1.4 inherit;border-radius:8px;padding:10px}
+dialog{border:0;border-radius:14px;padding:22px 20px;width:min(520px,calc(100vw - 24px));max-height:92vh;overflow:visible;background:var(--blue);color:#fff}dialog::backdrop{background:#000a}
+dialog h2{font-size:26px;font-weight:800;line-height:1.1}#ownTowns{display:grid;gap:12px}#ownMore{justify-self:start;border-width:1px}#ownGo{background:#c8202f;border-color:#c8202f}#ownGo:disabled{opacity:.6}#ownMsg:empty{display:none}#ownMsg{font-weight:600}
+.routes>.talk{margin-top:10px}.plain{border-color:transparent;color:var(--link);text-decoration:underline}
+dialog:has(.place:nth-child(4)){overflow:auto}

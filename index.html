@@ -49,6 +49,14 @@
   <p>Enter a start and a destination. You’ll see the forecast for each hour at the place you’ll be by then, and a town to sleep in if the drive is too long for one day.</p>
   <button id="example" type="button">Try Denver to Chicago</button>
 </section>
+<dialog id="own" aria-labelledby="ownTitle"><form id="ownForm" autocomplete="off">
+  <h2 id="ownTitle">Add your own route</h2>
+  <p id="ownWhere"></p>
+  <div id="ownTowns"></div>
+  <button type="button" id="ownMore">Add another town</button>
+  <p id="ownMsg" role="status"></p>
+  <div class="talk"><button id="ownGo">Compare this route</button><button type="button" id="ownCancel">Cancel</button></div>
+</form></dialog>
 <footer>
   <p>Drive times don’t include live traffic or road closures. Check local alerts before you leave.</p>
   <p>Weather by <a href="https://open-meteo.com/">Open-Meteo</a>. US alerts by the <a href="https://www.weather.gov/">National Weather Service</a>. Routes by <a href="https://project-osrm.org/">OSRM</a>. Radar by <a href="https://mesonet.agron.iastate.edu/">Iowa Environmental Mesonet</a>. Map data © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>. Towns from <a href="https://www.geonames.org/">GeoNames</a>.</p>

@@ -8,6 +8,7 @@
   let places = [null, null];   // {name, lat, lon, tz} in order: start, stops, destination
   let trip = null;             // {route, series, along, label}
   let nights = {}, nightsFor = ''; // per-night times, and the trip they belong to
+  let owns = [];               // the person's own routes for this trip: lists of towns to go through
   let versus = null; // the route being weighed against the chosen one
   let picks = {}, run = 0, map, layers;
 
@@ -21,14 +22,14 @@
   const FIELDS = ['breakMin', 'units', 'maxDrive', 'stopBy', 'resume'];
 
   function save() {
-    try { localStorage.setItem(KEY, JSON.stringify({ places, leave: $('leave').value, overnight: $('overnight').checked, nights, nightsFor, f: FIELDS.map(i => $(i).value) })); } catch {}
+    try { localStorage.setItem(KEY, JSON.stringify({ places, leave: $('leave').value, overnight: $('overnight').checked, nights, nightsFor, owns, f: FIELDS.map(i => $(i).value) })); } catch {}
   }
   function load() {
     $('leave').value = nextHour();
     try {
       const s = JSON.parse(localStorage.getItem(KEY));
       if (!s) return;
-      places = s.places; nights = s.nights || {}; nightsFor = s.nightsFor || ''; $('overnight').checked = s.overnight;
+      places = s.places; nights = s.nights || {}; nightsFor = s.nightsFor || ''; owns = s.owns || []; $('overnight').checked = s.overnight;
       FIELDS.forEach((id, i) => $(id).value = s.f[i]);
       if ($('stopBy').selectedIndex < 0) $('stopBy').value = '20:00';
       if (s.leave > localValue(new Date())) $('leave').value = s.leave;
@@ -69,36 +70,44 @@
     return out.slice(0, 7);
   }
 
-  let timer, found = [], sel = -1;
-  function closeSug() { clearTimeout(timer); document.querySelectorAll('.sug').forEach(u => { u.hidden = true; }); document.querySelectorAll('[role=combobox]').forEach(x => x.setAttribute('aria-expanded', 'false')); sel = -1; found = []; }
-  function choose(i, p) { places[i] = p; $('p' + i).value = p.name; closeSug(); }
-  $('places').addEventListener('input', e => {
-    const i = +e.target.dataset.i, q = e.target.value.trim();
-    places[i] = null; closeSug();
-    if (q.length < 2) return;
-    timer = setTimeout(async () => {
-      const list = await search(q).catch(() => []);
-      if (document.activeElement !== e.target || e.target.value.trim() !== q || !list.length) return;
-      found = list; sel = -1;
-      const u = $('s' + i);
-      u.innerHTML = list.map((p, k) => `<li role="option" id="o${k}" data-k="${k}">${esc(p.name)}</li>`).join('');
-      u.hidden = false; e.target.setAttribute('aria-expanded', 'true');
-    }, 250);
-  });
-  $('places').addEventListener('keydown', e => {
-    if (e.key === 'Escape') return closeSug();
-    if (!found.length || e.target.dataset.i == null) return;
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      e.preventDefault(); sel = (sel + (e.key === 'ArrowDown' ? 1 : -1) + found.length) % found.length;
-      $('s' + e.target.dataset.i).querySelectorAll('li').forEach((l, k) => l.setAttribute('aria-selected', k === sel));
-      e.target.setAttribute('aria-activedescendant', 'o' + sel);
-    } else if (e.key === 'Enter') { e.preventDefault(); choose(+e.target.dataset.i, found[Math.max(0, sel)]); }
-  });
-  $('places').addEventListener('mousedown', e => {
-    const li = e.target.closest('li');
-    if (li) { e.preventDefault(); choose(+li.closest('.place').querySelector('input').dataset.i, found[+li.dataset.k]); }
-  });
-  $('places').addEventListener('focusout', closeSug);
+  // Place suggestions for every .place field inside root. Used by the trip form and "your own route".
+  function suggest(root, onEdit, onPick) {
+    let timer, found = [], sel = -1;
+    const listOf = f => f.closest('.place').querySelector('.sug');
+    const close = () => { clearTimeout(timer); found = []; sel = -1; root.querySelectorAll('.sug').forEach(u => { u.hidden = true; }); root.querySelectorAll('[role=combobox]').forEach(x => x.setAttribute('aria-expanded', 'false')); };
+    const pick = (f, p) => { f.value = p.name; onPick(+f.dataset.i, p); close(); };
+    root.addEventListener('input', e => {
+      const f = e.target, q = f.value.trim();
+      if (f.dataset.i == null) return;
+      onEdit(+f.dataset.i, f.value); close();
+      if (q.length < 2) return;
+      timer = setTimeout(async () => {
+        const list = await search(q).catch(() => []);
+        if (document.activeElement !== f || f.value.trim() !== q || !list.length) return;
+        found = list; sel = -1;
+        const u = listOf(f);
+        u.innerHTML = list.map((p, k) => `<li role="option" id="${u.id}o${k}" data-k="${k}">${esc(p.name)}</li>`).join('');
+        u.hidden = false; f.setAttribute('aria-expanded', 'true');
+      }, 250);
+    });
+    root.addEventListener('keydown', e => {
+      const f = e.target;
+      if (!found.length || f.dataset.i == null) return;
+      if (e.key === 'Escape') { e.preventDefault(); close(); }
+      else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault(); sel = (sel + (e.key === 'ArrowDown' ? 1 : -1) + found.length) % found.length;
+        listOf(f).querySelectorAll('li').forEach((l, k) => l.setAttribute('aria-selected', k === sel));
+        f.setAttribute('aria-activedescendant', listOf(f).id + 'o' + sel);
+      } else if (e.key === 'Enter') { e.preventDefault(); pick(f, found[Math.max(0, sel)]); }
+    });
+    root.addEventListener('mousedown', e => {
+      const li = e.target.closest('.sug li');
+      if (li) { e.preventDefault(); pick(li.closest('.place').querySelector('input'), found[+li.dataset.k]); }
+    });
+    root.addEventListener('focusout', close);
+  }
+  function choose(i, p) { places[i] = p; $('p' + i).value = p.name; }
+  suggest($('places'), i => { places[i] = null; }, (i, p) => { places[i] = p; });
   $('places').addEventListener('click', e => { if (e.target.dataset.x) { const v = typed(); v.splice(+e.target.dataset.x, 1); redraw(v); } });
 
   // Text typed but not picked from the list must survive a redraw.
@@ -149,7 +158,7 @@
       trip = makeTrip(o.routes[0], places, series, route);
       trip.group = { list: [trip], state: 'loading' };
       const key = places.map(p => p.lat.toFixed(2) + ',' + p.lon.toFixed(2)).join(';');
-      if (key !== nightsFor) { nights = {}; nightsFor = key; }
+      if (key !== nightsFor) { nights = {}; owns = []; nightsFor = key; }
       picks = {}; save(); say();
       $('empty').hidden = true; $('main').hidden = false;
       render(true); loadAlerts(trip); findRoutes(trip, o.routes.slice(1), [...places]);
@@ -198,15 +207,71 @@
       } catch (e) { failed++; if (e.daily) g.why = e.message; }
     }
     if (!current()) return;
-    for (const t of g.list) t.name = P.routeName(t.along, g.list.filter(o => o !== t).map(o => o.along), t.route.total);
+    for (const t of g.list) if (!t.own) t.name = P.routeName(t.along, g.list.filter(o => o !== t).map(o => o.along), t.route.total);
     g.state = failed && g.list.length === 1 ? 'failed' : 'done';
     render(g.list.length > 1);
+    for (const towns of [...owns]) if (current()) await addOwn(towns, g).catch(() => {});
     for (const t of g.list) if (t !== main && current()) await loadAlerts(t, 15);
   }
+  // A route through towns the person picked. Returns the new route, or throws a message to show.
+  async function addOwn(towns, g) {
+    const main = g.list[0], pts = [main.from, ...towns, main.to];
+    let j;
+    try { j = await getJSON(OSRM + pts.map(p => p.lon.toFixed(5) + ',' + p.lat.toFixed(5)).join(';') + '?overview=full&geometries=geojson&annotations=duration,distance', 'route'); }
+    catch (e) { if (e.data && e.data.code === 'NoRoute') throw new Error('There’s no driving route through those places.'); throw e; }
+    const route = P.buildRoute(j.routes[0]), twin = g.list.find(o => Math.abs(o.route.total - route.total) < 300 && P.overlap(route, o.route) > .98);
+    if (twin) throw new Error(`That follows the same roads as the route ${twin.name ? 'via ' + twin.name : 'you have now'}. Pick a town on a different road.`);
+    const series = await forecast(route, 24);
+    if (!trip || trip.group !== g) throw new Error('The trip changed. Try again.');
+    const names = towns.map(p => p.name.split(',')[0]), t = { ...makeTrip(j.routes[0], pts, series, route), group: g, own: towns };
+    t.name = names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names[0];
+    g.list.push(t); render(!document.body.classList.contains('driving')); loadAlerts(t, 15);
+    return t;
+  }
+  function ownHtml() {
+    return `<div class="talk"><button type="button" id="addOwn">Add your own route</button>${trip.group.list.map((t, k) => t.own ? `<button type="button" class="plain" data-drop="${k}">Remove ${esc(t.name)}</button>` : '').join('')}</div>`;
+  }
+  let own = [''];
+  function drawOwn() {
+    $('ownTowns').innerHTML = own.map((p, i) => `<div class="place"><label for="w${i}">${i ? 'Then through' : 'Go through'}</label><input id="w${i}" data-i="${i}" placeholder="City or ZIP code" value="${esc(typeof p === 'string' ? p : p.name)}" role="combobox" aria-expanded="false" aria-controls="ws${i}" autocomplete="off">
+      ${own.length > 1 ? `<button type="button" class="x" data-ox="${i}" aria-label="Remove town ${i + 1}">✕</button>` : ''}<ul class="sug" id="ws${i}" role="listbox" hidden></ul></div>`).join('');
+    $('ownMore').hidden = own.length > 5;
+  }
+  suggest($('ownTowns'), (i, v) => { own[i] = v; }, (i, p) => { own[i] = p; });
+  $('ownTowns').addEventListener('click', e => { if (e.target.dataset.ox) { own.splice(+e.target.dataset.ox, 1); drawOwn(); } });
+  $('ownMore').onclick = () => { own.push(''); drawOwn(); $('w' + (own.length - 1)).focus(); };
+  $('ownCancel').onclick = () => $('own').close();
+  function openOwn() {
+    own = trip.group.list[0].stops.map(({ name, lat, lon }) => ({ name, lat, lon })); // keep the trip's stops unless removed
+    own.push(''); $('ownMsg').textContent = '';
+    $('ownWhere').textContent = `From ${trip.from.name} to ${trip.to.name}. Name the towns in the order you’d reach them.`;
+    drawOwn(); $('own').showModal(); $('w' + (own.length - 1)).focus();
+  }
+  $('ownForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    const g = trip.group, msg = t => { $('ownMsg').textContent = t; };
+    $('ownGo').disabled = true; msg('Checking the route and its weather…');
+    try {
+      const towns = [];
+      for (const p of own) {
+        if (typeof p !== 'string') { towns.push(p); continue; }
+        if (!p.trim()) continue;
+        const r = await search(p.trim());
+        if (!r.length) throw new Error(`No place found for “${p.trim()}”. Check the spelling, or try a nearby city.`);
+        towns.push(r[0]);
+      }
+      if (!towns.length) throw new Error('Enter at least one town to go through.');
+      const t = await addOwn(towns, g);
+      owns.push(towns); save(); versus = t; render(); $('own').close();
+      document.querySelector('.routes').scrollIntoView();
+    } catch (x) { msg(x.message); }
+    finally { $('ownGo').disabled = false; }
+  });
+
   function routesHtml(o) {
     const g = trip.group;
-    if (g.state === 'loading') return '<p class="soft">Looking for other routes to compare…</p>';
-    if (g.list.length < 2) return `<p class="soft">${g.state === 'failed' ? 'Other routes couldn’t be loaded. ' + (g.why || 'Plan the trip again to retry.') : 'No other sensible route found.'} To force a different road, add a stop on it.</p>`;
+    if (g.state === 'loading') return '<p class="soft">Looking for other routes to compare…</p>' + ownHtml();
+    if (g.list.length < 2) return `<p class="soft">${g.state === 'failed' ? 'Other routes couldn’t be loaded. ' + (g.why || 'Plan the trip again to retry.') : 'No other sensible route found.'} Add your own to compare.</p>${ownHtml()}`;
     const rows = g.list.map((t, k) => {
       const p = P.plan(t.route, o, x => tzAt(x, t), t.along, t === trip ? picks : {}), r = P.rate(p, t.series);
       return { t, k, p, r, al: t.alerts ? alertsFor(p, t).filter(a => /Warning/.test(a.event)) : [] };
@@ -220,9 +285,9 @@
     const trade = best && best !== cur && clear.length === rows.length ? `<p>${less > 0 ? hrs(less).replace(' ', ' fewer ') : 'Milder weather'}, with ${Math.abs(more) < 60 ? 'the same' : dur(Math.abs(more)) + (more > 0 ? ' more' : ' less')} driving.</p>` : '';
     return `<section class="routes"><h3>${title}</h3>${trade}<div class="opts">${rows.map(({ t, k, p, r, al }) => {
       const extra = t.route.total - fast;
-      return `<button type="button" data-route="${k}" aria-pressed="${t === trip}"><span>${t.name ? 'Via ' + esc(t.name) : 'Route ' + (k + 1)}<small>${dur(t.route.total)}, ${dist(t.route.dist)}${extra < 60 ? ', fastest' : `, ${dur(extra)} longer`}</small><small>Arrive ${fmt(p.arrive, endTz, { weekday: 'short' })} ${clock(p.arrive, endTz)}</small></span>
+      return `<button type="button" data-route="${k}" aria-pressed="${t === trip}"><span>${t.name ? 'Via ' + esc(t.name) : 'Route ' + (k + 1)}${t.own ? ' <b>(yours)</b>' : ''}<small>${dur(t.route.total)}, ${dist(t.route.dist)}${extra < 60 ? ', fastest' : `, ${dur(extra)} longer`}</small><small>Arrive ${fmt(p.arrive, endTz, { weekday: 'short' })} ${clock(p.arrive, endTz)}</small></span>
         <span>${r.missing ? 'Forecast incomplete' : r.rough ? `${r.worst.label}<small>${hrs(r.rough)}</small>` : r.worst.label || 'Clear going'}${al.length ? `<small><b>${esc([...new Set(al.map(a => a.event))].join(', '))}</b></small>` : ''}</span></button>`;
-    }).join('')}</div>${versusHtml(rows)}</section>`;
+    }).join('')}</div>${ownHtml()}${versusHtml(rows)}</section>`;
   }
 
   // ---------- weigh two routes ----------
@@ -540,6 +605,13 @@
     if (e.target.dataset.drive != null) {
       const d = drawMap.plan.days[+e.target.dataset.drive];
       return Nav.start({ map, planLayers: layers, targets: shaped(d), tripRoute: trip.route, getJSON, forecast, OSRM, icon, deg, clock, us, col, CODES, esc, tz: tzAt(d.to) });
+    }
+    if (e.target.id === 'addOwn') return openOwn();
+    if (e.target.dataset.drop != null) {
+      const g = trip.group, t = g.list[+e.target.dataset.drop];
+      g.list = g.list.filter(q => q !== t); owns = owns.filter(w => w !== t.own); if (versus === t) versus = null;
+      if (trip === t) { trip = g.list[0]; picks = {}; }
+      save(); render(); return $('addOwn').focus({ preventScroll: true });
     }
     if (e.target.id === 'copyTrip') {
       const box = $('tripText'), b = e.target;
