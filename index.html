@@ -7,7 +7,7 @@
 <meta name="description" content="Hour-by-hour weather along your drive, with overnight stops worked out for you.">
 <meta name="theme-color" content="#00427a">
 <link rel="icon" href="icon.svg"><link rel="apple-touch-icon" href="icon-180.png"><meta name="apple-mobile-web-app-title" content="Road weather"><link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="vendor/leaflet.css"><link rel="stylesheet" href="style.css?v=5">
+<link rel="stylesheet" href="vendor/leaflet.css"><link rel="stylesheet" href="style.css?v=6">
 </head>
 <body>
 <p id="trouble" hidden></p>
@@ -52,6 +52,7 @@ window.addEventListener('error', function (e) { if (e.message && !window.appRead
 <section id="nav" hidden aria-label="Driving directions">
   <div id="turn"><svg id="arrow" viewBox="0 0 48 48" aria-hidden="true"></svg><div><b id="turnDist"></b><p id="turnText">Finding your location…</p><p id="turnNext"></p></div></div>
   <div id="dash">
+    <div id="halt"></div>
     <div id="ahead"></div>
     <div class="eta"><div><b id="eta">–</b><span id="etaTo"></span></div><div><b id="left">–</b><span id="leftTime"></span></div></div>
     <div class="ctl"><button type="button" id="navZoom">See farther</button><button type="button" id="navVoice" aria-pressed="true">Voice on</button><button type="button" id="navEnd">End</button></div>
@@ -87,6 +88,6 @@ window.addEventListener('error', function (e) { if (e.message && !window.appRead
   <p>Drive times don’t include live traffic or road closures. Check local alerts before you leave.</p>
   <p>Weather by <a href="https://open-meteo.com/">Open-Meteo</a>. US alerts by the <a href="https://www.weather.gov/">National Weather Service</a>. Canadian alerts by <a href="https://weather.gc.ca/">Environment and Climate Change Canada</a>. Routes by <a href="https://project-osrm.org/">OSRM</a>. Radar by <a href="https://mesonet.agron.iastate.edu/">Iowa Environmental Mesonet</a>. Map data © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>. Towns from <a href="https://www.geonames.org/">GeoNames</a>. Highways from <a href="https://www.naturalearthdata.com/">Natural Earth</a>.</p>
 </footer>
-<script src="vendor/leaflet.js"></script><script src="vendor/towns.js?v=2"></script><script src="planner.js?v=5"></script><script src="radar.js?v=5"></script><script src="nav.js?v=5"></script><script src="pick.js?v=5"></script><script src="app.js?v=5"></script>
+<script src="vendor/leaflet.js"></script><script src="vendor/towns.js?v=2"></script><script src="planner.js?v=6"></script><script src="radar.js?v=6"></script><script src="nav.js?v=6"></script><script src="pick.js?v=6"></script><script src="app.js?v=6"></script>
 </body>
 </html>

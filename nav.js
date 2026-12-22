@@ -34,9 +34,9 @@ window.Nav = (() => {
 
   function start(ctx) {
     if (x) return;
-    x = { ...ctx, left: [...ctx.targets], layer: L.layerGroup().addTo(ctx.map), follow: true, zoom: 16, off: 0, last: 0, said: {} };
+    x = { ...ctx, left: [...ctx.targets], halts: [...(ctx.halts || [])], layer: L.layerGroup().addTo(ctx.map), follow: true, zoom: 16, off: 0, last: 0, said: {} };
     document.body.classList.add('driving'); $('nav').hidden = false; $('recenter').hidden = true;
-    $('ahead').innerHTML = ''; $('eta').textContent = $('left').textContent = '–'; $('etaTo').textContent = $('leftTime').textContent = '';
+    $('ahead').innerHTML = $('halt').innerHTML = ''; $('eta').textContent = $('left').textContent = '–'; $('etaTo').textContent = $('leftTime').textContent = '';
     $('navZoom').textContent = 'See farther';
     x.planLayers.remove(); x.map.closePopup(); x.map.invalidateSize(); Radar.stopLoop();
     arrow(null); text('', 'Finding your location…');
@@ -72,6 +72,7 @@ window.Nav = (() => {
       text('', 'Finding the route…');
       // Starting partway along: skip stops already behind us.
       const m = P.match(x.tripRoute, f.lat, f.lon);
+      if (m.off < 2) x.halts = x.halts.filter(s => s.t > m.t);
       if (m.off < 2) x.left = x.left.filter((p, i, a) => i === a.length - 1 || p.t > m.t);
     }
     try {
@@ -85,6 +86,11 @@ window.Nav = (() => {
       L.polyline(line, { color: '#fff', weight: 12 }).addTo(x.layer); L.polyline(line, { color: '#0069c2', weight: 7 }).addTo(x.layer);
       const e = x.left[x.left.length - 1];
       L.marker([e.lat, e.lon], { icon: L.divIcon({ className: 'pin end', html: '★', iconSize: [30, 30] }) }).addTo(x.layer);
+      // Gas and meal stops are signposts, not waypoints: the right station may not be in the town centre.
+      for (const s of x.halts) {
+        const m = P.match(x.route, s.lat, s.lon); s.km = m.off < 8 ? m.km : null; s.rt = m.t;
+        if (s.km != null) L.marker([s.lat, s.lon], { icon: L.divIcon({ className: 'pin halt', html: s.gas ? 'Gas' : 'Eat', iconSize: [38, 24] }) }).addTo(x.layer);
+      }
       x.busy = false; x.fresh = true; update();
     } catch (e) {
       if (x !== me) return;
@@ -128,8 +134,20 @@ window.Nav = (() => {
     }
     $('eta').textContent = x.clock(Date.now() / 1000 + total, x.tz); $('etaTo').textContent = 'Arrive ' + x.left[x.left.length - 1].name;
     $('left').textContent = far(endKm); $('leftTime').textContent = long(total);
-    weather(m);
+    halt(m); weather(m);
   }
+
+  // The next gas or meal stop, with a spoken heads-up about ten miles before it.
+  function halt(m) {
+    x.halts = x.halts.filter(s => s.km == null || (s.km > m.km - .8 && P.km(s.lat, s.lon, x.fix.lat, x.fix.lon) > .8));
+    const s = x.halts.filter(s => s.km != null).sort((a, b) => a.km - b.km)[0];
+    if (!s) { $('halt').innerHTML = ''; x.haltFor = null; return; }
+    if (x.haltFor !== s) { x.haltFor = s; $('halt').innerHTML = `<p><b>${x.esc(s.title)}</b><span></span></p><div>${s.links}</div>`; } // keep the links still, so a tap always lands
+    const d = Math.max(0, s.km - m.km);
+    $('halt').querySelector('span').textContent = `In ${far(d)}, about ${x.clock(Date.now() / 1000 + Math.max(0, s.rt - m.t), s.tz)}`;
+    if (!s.told && d < 16.5 && d > 1 && !(window.speechSynthesis && speechSynthesis.speaking)) { s.told = true; speak(`${s.aloud} in ${far(d, true)}${s.town ? ', at ' + s.town : ''}`); }
+  }
+
 
   async function weather(m) {
     if (Date.now() - x.wxAt > 18e5) { // refresh the forecast every half hour

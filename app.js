@@ -600,11 +600,16 @@
     const end = list.pop();
     return [...list, ...holds(trip, d.from, d.to, gap)].sort((a, b) => a.t - b.t).concat(end);
   }
-  function gmaps(d) { // no origin: Google Maps starts from the phone's location; phones allow only three stops
-    let list = shaped(d, Math.max(3600, (d.to - d.from) / 2));
-    while (list.length > 4 && list.some(p => p.shape)) list.splice(list.some(p => p.shape && !p.keep) ? list.findIndex(p => p.shape && !p.keep) : list.findIndex(p => p.shape), 1);
-    const all = list.map(p => p.lat.toFixed(5) + ',' + p.lon.toFixed(5)), end = all.pop();
-    return 'https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=' + end + (all.length ? '&waypoints=' + encodeURIComponent(all.join('|')) : '');
+  // Returns {url, left}: left holds gas and meal stops that didn't fit.
+  function gmaps(d, halts = []) { // no origin: Google Maps starts from the phone's location; phones allow only three stops
+    const list = shaped(d, Math.max(3600, (d.to - d.from) / 2)), end = list.pop();
+    for (const h of halts) if (!h.end && h.town && !list.some(p => !p.shape && P.km(p.lat, p.lon, h.town.lat, h.town.lon) < 8)) list.push({ lat: h.town.lat, lon: h.town.lon, t: h.t, halt: h, q: /^[A-Z]{2}$/.test(h.town.region) ? h.town.name + ', ' + h.town.region : '' });
+    list.sort((p, q) => p.t - q.t);
+    // Too many: drop steering points first, then meals, then the last fill-ups, then highways the person tapped.
+    const left = [], drop = [p => p.shape && !p.keep, p => p.halt && !p.halt.gas, p => p.halt, p => p.shape];
+    for (const f of drop) while (list.length > 3 && list.some(f)) { const [p] = list.splice(list.findLastIndex ? list.findLastIndex(f) : list.findIndex(f), 1); if (p.halt) left.unshift(p.halt); }
+    const at = p => p.q || p.lat.toFixed(5) + ',' + p.lon.toFixed(5);
+    return { left, url: 'https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=' + at(end) + (list.length ? '&waypoints=' + encodeURIComponent(list.map(at).join('|')) : '') };
   }
 
   const time12 = v => { const [h, m] = v.split(':').map(Number); return `${h % 12 || 12}:${pad(m)} ${h < 12 ? 'AM' : 'PM'}`; };
@@ -676,7 +681,8 @@
           ${n.stay ? `<button type="button" data-unstay="${stays.indexOf(n.stay.src)}">Remove this night</button>` : ''}
           <a href="https://www.google.com/maps/search/${encodeURIComponent(q)}" target="_blank" rel="noopener">Find hotels here</a></section>`;
       }
-      return `<section class="day"><h3>${nights ? `Day ${di + 1}: ` : ''}${dayName(d.leave, tzAt(d.from))}</h3><p>${dist(b.km - a.km)}, ${dur(d.to - d.from)} of driving</p>${o.nights[di] && (o.overnight || d.night) ? `<p class="mine">This day has its own times. <button type="button" data-reset="${di}">Use the usual times</button></p>` : ''}<div class="drive"><button type="button" data-drive="${di}">Start driving</button><a href="${esc(gmaps(d))}" target="_blank" rel="noopener">Open in Google Maps</a></div>${stopsHtml(halts.filter(s => s.day === di))}<ol class="hours">${rows}</ol>${night}</section>`;
+      const today = halts.filter(s => s.day === di), gm = gmaps(d, today);
+      return `<section class="day"><h3>${nights ? `Day ${di + 1}: ` : ''}${dayName(d.leave, tzAt(d.from))}</h3><p>${dist(b.km - a.km)}, ${dur(d.to - d.from)} of driving</p>${o.nights[di] && (o.overnight || d.night) ? `<p class="mine">This day has its own times. <button type="button" data-reset="${di}">Use the usual times</button></p>` : ''}<div class="drive"><button type="button" data-drive="${di}">Start driving</button><a href="${esc(gm.url)}" target="_blank" rel="noopener">Open in Google Maps</a></div>${gm.left.length ? `<p class="soft fit">Google Maps only takes three stops on a phone, so its link leaves out ${esc(gm.left.map(s => stopTitle(s).toLowerCase() + ' in ' + s.town.name).join(', '))}.</p>` : ''}${stopsHtml(today)}<ol class="hours">${rows}</ol>${night}</section>`;
     }).join('');
 
     const ch = leaveChoices(o), cur = ch.find(c => !c.h), less = saveNight(o, plan), wasOpen = $('cmp')?.open;
@@ -692,21 +698,26 @@
       ${ch.length > 1 ? `<details class="leave" id="cmp"${wasOpen ? ' open' : ''}><summary>${best !== cur && !cur.r.missing && best.r.cost < cur.r.cost ? `Leaving ${fmt(best.leave, startTz, { weekday: 'long' })} at ${clock(best.leave, startTz)} looks better` : 'Compare departure times'}</summary><div class="opts">${ch.map(c => `<button type="button" data-leave="${c.leave}" aria-pressed="${!c.h}"><span>${fmt(c.leave, startTz, { weekday: 'short' })} ${clock(c.leave, startTz)}<small>Arrive ${fmt(c.p.arrive, endTz, { weekday: 'short' })} ${clock(c.p.arrive, endTz)}</small></span><span>${c.r.missing ? 'Forecast incomplete' : c.r.rough ? `${c.r.worst.label}<small>${c.r.rough} rough ${c.r.rough > 1 ? 'hours' : 'hour'}</small>` : c.r.worst.label || 'Clear going'}</span></button>`).join('')}</div></details>` : ''}
       ${staysHtml(o)}
       ${days}`;
-    drawMap(plan, pts, fit);
+    drawMap(plan, pts, fit); drawMap.halts = halts;
     halts.forEach(s => { const p = P.at(trip.route, s.t); if (!s.end) L.marker([p.lat, p.lon], { title: stopTitle(s), icon: L.divIcon({ className: 'pin halt', html: s.gas ? 'Gas' : 'Eat', iconSize: [38, 24] }) }).addTo(layers).bindPopup(`<b>${stopTitle(s)}</b><br>${esc(stopTown(s) || 'Open road')}, ${clock(s.utc, s.tz)}`); });
   }
 
   const needs = () => { const f = us() ? 1.609344 : 1, g = id => Math.max(0, +$(id).value || 0) * f; return { gasIn: g('gasIn'), gasEvery: g('gasEvery'), meals: { breakfast: $('eatB').value, lunch: $('eatL').value, dinner: $('eatD').value }, brk: +$('breakMin').value * 60 }; };
   const stopTitle = s => { const m = s.meals.join(' and '), t = s.gas ? 'Gas' + (m ? ' and ' + m : '') : m; return t[0].toUpperCase() + t.slice(1); };
   const stopTown = s => s.town && s.town.name ? [s.town.name, s.town.region].filter(Boolean).join(', ') : s.end && s.t >= trip.route.total - 1 ? trip.to.name : '';
+  const lateStop = s => { const h = P.parts(s.utc, s.tz).hour; return h >= 22 || h < 6; };
+  function stopLinks(s, gasText, eatText) {
+    const p = P.at(trip.route, s.t), town = stopTown(s), late = lateStop(s), where = town && !(s.town && s.town.spot) ? town : `${p.lat.toFixed(4)},${p.lon.toFixed(4)}`;
+    const link = (what, text) => `<a href="https://www.google.com/maps/search/${encodeURIComponent(what + ' near ' + where)}" target="_blank" rel="noopener">${text}</a>`;
+    return (s.gas ? link(late ? '24 hour gas stations' : 'gas stations', gasText) : '') + (s.meals.length ? link(late ? 'restaurants open 24 hours' : 'restaurants', eatText) : '');
+  }
   function stopsHtml(list) {
     if (!list.length) return '';
     return `<div class="stops"><h4>Gas and meals</h4><ul>${list.map(s => {
-      const p = P.at(trip.route, s.t), town = stopTown(s), w = P.weatherAt(trip.series, s.t, s.utc), h = P.parts(s.utc, s.tz).hour, late = h >= 22 || h < 6;
-      const where = town && !(s.town && s.town.spot) ? town : `${p.lat.toFixed(4)},${p.lon.toFixed(4)}`, link = (what, text) => `<a href="https://www.google.com/maps/search/${encodeURIComponent(what + ' near ' + where)}" target="_blank" rel="noopener">${text}</a>`;
+      const town = stopTown(s), w = P.weatherAt(trip.series, s.t, s.utc), late = lateStop(s);
       return `<li><b>${stopTitle(s)} ${town ? 'in ' + esc(town) : 'around here'}, ${clock(s.utc, s.tz)}</b><span>${[s.gas ? `${dist(s.since)} since ${s.first ? 'you set off' : 'the last fill-up'}` : '', s.end ? 'when you arrive' : '', w ? `${deg(w.temp)}, ${(CODES[w.code] || 'mixed').toLowerCase()}` : ''].filter(Boolean).join('. ')}</span>
         ${s.gas && !town ? '<span class="warn care">No town sits close to the road here. Fill up earlier to be safe.</span>' : ''}${late ? '<span>Many places are closed at this hour, so check for one that’s open 24 hours.</span>' : ''}
-        <div>${s.gas ? link(late ? '24 hour gas stations' : 'gas stations', 'Gas prices and hours') : ''}${s.meals.length ? link(late ? 'restaurants open 24 hours' : 'restaurants', 'Places to eat') : ''}</div></li>`;
+        <div>${stopLinks(s, 'Gas prices and hours', 'Places to eat')}</div></li>`;
     }).join('')}</ul></div>`;
   }
   function drawMap(plan, pts, fit) {
@@ -774,7 +785,7 @@
   $('out').addEventListener('click', e => {
     if (e.target.dataset.drive != null) {
       const d = drawMap.plan.days[+e.target.dataset.drive];
-      return Nav.start({ map, planLayers: layers, targets: shaped(d), tripRoute: trip.route, getJSON, forecast, OSRM, icon, deg, clock, us, col, CODES, esc, tz: tzAt(d.to) });
+      return Nav.start({ map, planLayers: layers, targets: shaped(d), halts: drawMap.halts.filter(s => s.day === +e.target.dataset.drive && !s.end).map(s => { const p = P.at(trip.route, s.t), town = stopTown(s); return { t: s.t, tz: s.tz, lat: p.lat, lon: p.lon, gas: s.gas, title: stopTitle(s) + (town ? ' in ' + town : ''), aloud: stopTitle(s) + ' stop', town: s.town ? s.town.name : '', links: stopLinks(s, 'Find gas', 'Find food') }; }), tripRoute: trip.route, getJSON, forecast, OSRM, icon, deg, clock, us, col, CODES, esc, tz: tzAt(d.to) });
     }
     if (e.target.id === 'addOwn') return openOwn();
     if (e.target.id === 'pickMap') return openPicker();
