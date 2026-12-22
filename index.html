@@ -7,7 +7,7 @@
 <meta name="description" content="Hour-by-hour weather along your drive, with overnight stops worked out for you.">
 <meta name="theme-color" content="#00427a">
 <link rel="icon" href="icon.svg"><link rel="apple-touch-icon" href="icon-180.png"><meta name="apple-mobile-web-app-title" content="Road weather"><link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="vendor/leaflet.css"><link rel="stylesheet" href="style.css?v=4">
+<link rel="stylesheet" href="vendor/leaflet.css"><link rel="stylesheet" href="style.css?v=5">
 </head>
 <body>
 <p id="trouble" hidden></p>
@@ -32,6 +32,14 @@ window.addEventListener('error', function (e) { if (e.message && !window.appRead
       <label>Off the road by<select id="stopBy"></select></label>
       <label>Back on the road at<input type="time" id="resume" value="08:00" required></label>
     </div>
+    <details id="needs"><summary>Gas and meals</summary>
+      <div class="row">
+        <label><span>Need gas in about (<i class="unit">miles</i>)</span><input type="number" id="gasIn" inputmode="numeric" min="0" max="2000" placeholder="Such as 150"></label>
+        <label><span>Then fill up every (<i class="unit">miles</i>)</span><input type="number" id="gasEvery" inputmode="numeric" min="0" max="2000" placeholder="Such as 300"></label>
+      </div>
+      <div class="row meals"><label>Breakfast<select id="eatB"></select></label><label>Lunch<select id="eatL"></select></label><label>Dinner<select id="eatD"></select></label></div>
+      <p>These stops happen during your rest breaks, so they don’t add time. If you like to sit down to eat, choose longer rest breaks.</p>
+    </details>
     <p id="longDay" hidden>That’s a long day at the wheel. Share the driving, and stop if anyone gets sleepy.</p>
     <button id="go">Plan my drive</button>
     <p id="msg" role="status"></p>
@@ -79,6 +87,6 @@ window.addEventListener('error', function (e) { if (e.message && !window.appRead
   <p>Drive times don’t include live traffic or road closures. Check local alerts before you leave.</p>
   <p>Weather by <a href="https://open-meteo.com/">Open-Meteo</a>. US alerts by the <a href="https://www.weather.gov/">National Weather Service</a>. Canadian alerts by <a href="https://weather.gc.ca/">Environment and Climate Change Canada</a>. Routes by <a href="https://project-osrm.org/">OSRM</a>. Radar by <a href="https://mesonet.agron.iastate.edu/">Iowa Environmental Mesonet</a>. Map data © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>. Towns from <a href="https://www.geonames.org/">GeoNames</a>. Highways from <a href="https://www.naturalearthdata.com/">Natural Earth</a>.</p>
 </footer>
-<script src="vendor/leaflet.js"></script><script src="vendor/towns.js?v=2"></script><script src="planner.js?v=4"></script><script src="radar.js?v=4"></script><script src="nav.js?v=4"></script><script src="pick.js?v=4"></script><script src="app.js?v=4"></script>
+<script src="vendor/leaflet.js"></script><script src="vendor/towns.js?v=2"></script><script src="planner.js?v=5"></script><script src="radar.js?v=5"></script><script src="nav.js?v=5"></script><script src="pick.js?v=5"></script><script src="app.js?v=5"></script>
 </body>
 </html>

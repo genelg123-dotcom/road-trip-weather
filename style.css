@@ -94,3 +94,7 @@ body.picking .leaflet-top{top:var(--pickTop,0px)}body.picking .leaflet-bottom{bo
 input[type=datetime-local],input[type=time]{-webkit-appearance:none;appearance:none;display:flex;align-items:center;height:46px;max-width:100%;text-align:left}input::-webkit-date-and-time-value{text-align:left}
 #trouble{background:#c8202f;color:#fff;padding:14px max(16px,4vw);font-weight:600}
 @media(max-width:600px){label:has(#leave),.row label:first-child:has(input[type=datetime-local]){grid-column:1/-1}}
+
+#needs summary{cursor:pointer;font-size:17px;font-weight:700;min-height:44px;display:flex;align-items:center;gap:8px}#needs summary::before{content:'+';font-size:24px;line-height:1;width:22px;text-align:center}#needs[open] summary::before{content:'–'}#needs summary::-webkit-details-marker{display:none}#needs i{font-style:normal}#needs .meals{margin-top:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr))}#needs p{margin:10px 0 0;font-size:15px}
+.stops{background:var(--panel);border-radius:10px;padding:14px 16px;margin-top:14px}.stops h4{margin:0;font-size:18px}.stops ul{list-style:none;margin:0;padding:0}.stops li{padding:12px 0;display:grid;gap:3px}.stops li+li{border-top:1px solid var(--line)}.stops li:last-child{padding-bottom:0}.stops span{font-size:15px}.stops li>div{display:flex;flex-wrap:wrap;gap:4px 20px}.stops a{color:var(--link);font-weight:700;min-height:44px;display:inline-flex;align-items:center}
+.pin.halt{border-radius:7px;background:#fff;color:#14202b;border-color:#14202b;font-size:13px}

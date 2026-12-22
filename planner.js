@@ -313,6 +313,44 @@
     return k * 2 * H + Math.min(2 * H, w - k * block);
   }
 
+  // Where to fill up and eat. w: {gasIn, gasEvery (km), meals: {Lunch: '12:00'}, brk (s)}. Returns stops in order:
+  // {t, km, utc, day, tz, town or null, gas, since (km since the last fill-up), meals: [names]}
+  function roadStops(route, plan, along, w, tzAt) {
+    const all = at(route, route.total).km, out = [], kmOf = t => at(route, t).km;
+    const dayOf = t => Math.max(0, plan.days.findIndex(d => t <= d.to + 1));
+    const make = (t, town) => { const day = dayOf(t), d = plan.days[day]; return { t, km: kmOf(t), utc: d.leave + wall(t - d.from, w.brk), day, tz: tzAt(t), town, gas: false, meals: [] }; };
+    const towns = along.map(x => ({ x, km: kmOf(x.t) })), beds = plan.days.filter(d => d.night).map(d => d.to);
+    let last = 0, limit = w.gasIn || w.gasEvery || 0;
+    for (let n = 0; limit >= 15 && n < 60 && limit < all; n++) {
+      const range = limit - last, ok = towns.filter(c => c.km > last + range * .1 && c.km <= limit);
+      // Bigger towns, close to the road, not too early, and ideally where you're sleeping anyway.
+      const score = c => Math.log10(c.x.pop + 10) - (limit - c.km) / range * 5 - c.x.off * .1 + (beds.some(b => Math.abs(b - c.x.t) < 600) ? 1.5 : 0);
+      const best = ok.filter(c => c.km >= last + range * .6).sort((a, b) => score(b) - score(a))[0] || ok[ok.length - 1];
+      let s;
+      if (best) s = make(best.x.t, best.x);
+      else { let lo = 0, hi = route.total; for (let i = 0; i < 40; i++) { const m = (lo + hi) / 2; if (kmOf(m) < last + range * .85) lo = m; else hi = m; } s = make(lo, null); }
+      out.push(Object.assign(s, { gas: true, since: s.km - last }));
+      last = s.km; if (!w.gasEvery) break; limit = last + w.gasEvery;
+    }
+    plan.days.forEach((d, day) => {
+      const utc = t => d.leave + wall(t - d.from, w.brk);
+      for (const [name, clock] of Object.entries(w.meals || {})) {
+        if (!clock) continue;
+        for (let after = d.leave + 1200, n = 0; n < 4; n++) {
+          let u = after; for (let i = 0; i < 3; i++) u = nextClock(after, clock, tzAt(Math.min(d.to, d.from + driveIn(u - d.leave, w.brk))));
+          if (u > d.arrive + 2700) break;
+          after = u + 12 * H;
+          const gas = out.find(s => s.gas && s.day === day && Math.abs(s.utc - u) <= 2700);
+          if (gas) { gas.meals.push(name); continue; }
+          if (u > d.arrive - 1800) { const s = make(d.to, d.night ? d.night.town : null); out.push(Object.assign(s, { day, end: true, meals: [name] })); continue; }
+          const near = along.filter(x => x.t > d.from && x.t < d.to && utc(x.t) > d.leave + 1200 && Math.abs(utc(x.t) - u) <= 2700), rate = x => Math.log10(x.pop + 10) - Math.abs(utc(x.t) - u) / 1800 - x.off * .1;
+          const best = near.sort((a, b) => rate(b) - rate(a))[0];
+          out.push(Object.assign(make(best ? best.t : d.from + driveIn(u - d.leave, w.brk), best || null), { meals: [name] }));
+        }
+      }
+    });
+    return out.sort((a, b) => a.t - b.t);
+  }
   // When to set off again. A time picked for this very night is always used (least = 0). Otherwise the
   // usual time, unless that leaves under 4 hours: then sleep 8 hours and go, not wait a whole day.
   function restUntil(arrive, clock, tz, least) {
@@ -440,6 +478,6 @@
     return f;
   }
 
-  root.Planner = { parseRoads, pickRoad, onRoad, slotIn, facts, parts, localToUtc, nextClock, km, buildRoute, match, maneuvers, altCities, overlap, shapePoints, routeName, at, samples, parseTowns, inside, canadaAlerts, splitPlace, plain, findTowns, stateName, rank, townsAlong, nameAt, wall, driveIn, plan, hazard, weatherAt, rate };
+  root.Planner = { parseRoads, pickRoad, onRoad, slotIn, facts, parts, localToUtc, nextClock, km, buildRoute, match, maneuvers, altCities, overlap, shapePoints, routeName, at, samples, parseTowns, roadStops, inside, canadaAlerts, splitPlace, plain, findTowns, stateName, rank, townsAlong, nameAt, wall, driveIn, plan, hazard, weatherAt, rate };
   if (typeof module !== 'undefined') module.exports = root.Planner;
 })(typeof window !== 'undefined' ? window : globalThis);

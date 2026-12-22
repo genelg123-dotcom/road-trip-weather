@@ -106,4 +106,16 @@ const ca = (status_en, x = {}) => ({ geometry: area, properties: { status_en, al
 assert.deepEqual(P.canadaAlerts([ca('ended'), ca('issued')], 46.43, -67.71).map(a => a.event), ['Winter Storm Warning (orange level)']);
 assert.equal(P.canadaAlerts([ca('issued')], 45.9, -67.71).length, 0); assert.equal(P.canadaAlerts([ca('issued')], 46.15, -67.25).length, 0);
 assert.equal(P.canadaAlerts([ca('issued', { event_end_datetime: null, expiration_datetime: 'x', risk_colour_en: null })], 46.43, -67.71)[0].ends, 'x');
+// Gas and meals: never farther than the range, eat near the hour, and share a stop when they coincide.
+{
+  const pl = P.plan(route, { ...o, leave: utc('2026-12-23T13:00:00Z') }, () => 'America/Chicago', []), end = P.at(route, route.total).km, al = [];
+  for (let t = 1800; t < route.total; t += 1800) al.push({ id: 't' + t, name: 'T' + t, region: 'NE', pop: 5000, off: 1, t });
+  const go = (w, a = al) => P.roadStops(route, pl, a, { gasIn: 0, gasEvery: 0, meals: {}, brk: 900, ...w }, () => 'America/Chicago');
+  const g = go({ gasIn: 200, gasEvery: 400 }); let last = 0;
+  g.forEach((s, i) => { assert(s.gas && s.km - last <= (i ? 400 : 200) + .01 && s.km > last); last = s.km; }); assert(end - last <= 400.01);
+  assert.equal(go({}).length, 0); assert.equal(go({ gasIn: 200 }).length, 1); assert.equal(go({ gasIn: end + 5 }).length, 0);
+  const dry = go({ gasIn: 200 }, [])[0]; assert(dry.town === null && dry.km < 200);
+  const m = go({ meals: { lunch: '12:00', dinner: '18:00' } }); assert(m.length >= 1);
+  for (const s of m) { const q = P.parts(s.utc, s.tz), h = q.hour + q.minute / 60; assert(s.end || Math.abs(h - (s.meals[0] === 'lunch' ? 12 : 18)) <= .76, h); }
+}
 console.log('All planner tests passed');

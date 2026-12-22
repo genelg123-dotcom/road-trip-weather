@@ -21,7 +21,11 @@
   const pad = n => String(n).padStart(2, '0');
   const localValue = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
   function nextHour() { const d = new Date(); d.setHours(d.getHours() + 1, 0, 0, 0); return localValue(d); }
-  const FIELDS = ['breakMin', 'units', 'maxDrive', 'stopBy', 'resume'];
+  for (const [id, a, b] of [['eatB', 12, 21], ['eatL', 21, 29], ['eatD', 32, 42]]) {
+    $(id).add(new Option('No stop', ''));
+    for (let m = a; m <= b; m++) { const h = m >> 1, mm = m % 2 ? '30' : '00'; $(id).add(new Option(`Around ${h % 12 || 12}:${mm} ${h < 12 ? 'AM' : 'PM'}`, `${pad(h)}:${mm}`)); }
+  }
+  const NEEDS = ['gasIn', 'gasEvery', 'eatB', 'eatL', 'eatD'], FIELDS = ['breakMin', 'units', 'maxDrive', 'stopBy', 'resume', ...NEEDS]; // add new ones at the end
 
   function save() {
     try { localStorage.setItem(KEY, JSON.stringify({ places, leave: $('leave').value, overnight: $('overnight').checked, nights, nightsFor, owns, stays, chosen, f: FIELDS.map(i => $(i).value) })); } catch {}
@@ -32,7 +36,8 @@
       const s = JSON.parse(localStorage.getItem(KEY));
       if (!s) return;
       places = s.places; nights = s.nights || {}; nightsFor = s.nightsFor || ''; owns = s.owns || []; stays = s.stays || []; chosen = s.chosen || ''; $('overnight').checked = s.overnight;
-      FIELDS.forEach((id, i) => $(id).value = s.f[i]);
+      FIELDS.forEach((id, i) => { if (s.f[i] != null) $(id).value = s.f[i]; });
+      $('needs').open = NEEDS.some(i => $(i).value);
       if ($('stopBy').selectedIndex < 0) $('stopBy').value = '20:00';
       if (s.leave > localValue(new Date())) $('leave').value = s.leave;
     } catch {}
@@ -634,6 +639,9 @@
     const pts = [];
     const near = p => { const n = P.nameAt(p.lat, p.lon, TOWNS); return n ? (n.d < 8 ? '' : 'Near ') + n.name + ', ' + n.region : 'Open road'; };
 
+    const want = needs(), halts = P.roadStops(trip.route, plan, trip.along, want, tzAt), g1 = halts.find(s => s.gas), end = P.at(trip.route, trip.route.total).km;
+    if (g1) g1.first = true;
+    const enough = !g1 && (want.gasIn || want.gasEvery) >= end ? '<p>You should make it all the way without stopping for gas.</p>' : '';
     let worstPt = null;
     const days = plan.days.map((d, di) => {
       const passed = new Set();
@@ -668,7 +676,7 @@
           ${n.stay ? `<button type="button" data-unstay="${stays.indexOf(n.stay.src)}">Remove this night</button>` : ''}
           <a href="https://www.google.com/maps/search/${encodeURIComponent(q)}" target="_blank" rel="noopener">Find hotels here</a></section>`;
       }
-      return `<section class="day"><h3>${nights ? `Day ${di + 1}: ` : ''}${dayName(d.leave, tzAt(d.from))}</h3><p>${dist(b.km - a.km)}, ${dur(d.to - d.from)} of driving</p>${o.nights[di] && (o.overnight || d.night) ? `<p class="mine">This day has its own times. <button type="button" data-reset="${di}">Use the usual times</button></p>` : ''}<div class="drive"><button type="button" data-drive="${di}">Start driving</button><a href="${esc(gmaps(d))}" target="_blank" rel="noopener">Open in Google Maps</a></div><ol class="hours">${rows}</ol>${night}</section>`;
+      return `<section class="day"><h3>${nights ? `Day ${di + 1}: ` : ''}${dayName(d.leave, tzAt(d.from))}</h3><p>${dist(b.km - a.km)}, ${dur(d.to - d.from)} of driving</p>${o.nights[di] && (o.overnight || d.night) ? `<p class="mine">This day has its own times. <button type="button" data-reset="${di}">Use the usual times</button></p>` : ''}<div class="drive"><button type="button" data-drive="${di}">Start driving</button><a href="${esc(gmaps(d))}" target="_blank" rel="noopener">Open in Google Maps</a></div>${stopsHtml(halts.filter(s => s.day === di))}<ol class="hours">${rows}</ol>${night}</section>`;
     }).join('');
 
     const ch = leaveChoices(o), cur = ch.find(c => !c.h), less = saveNight(o, plan), wasOpen = $('cmp')?.open;
@@ -680,13 +688,27 @@
       <p>${esc(trip.from.name)} to ${esc(trip.to.name)}: ${dist(trip.route.dist)}, ${dur(plan.drive)} of driving${nights ? `, ${nights} ${nights > 1 ? 'nights' : 'night'} on the way` : ''}.${rests > 60 ? ` The arrival time also includes ${dur(rests)} of rest breaks.` : ''}</p>
       ${past ? '<p class="warn care">That departure time has already passed.</p>' : ''}
       ${worstPt ? `<p class="warn ${worstPt.hz.level < 3 ? 'care' : ''}">Watch for ${worstPt.hz.label.toLowerCase()} around ${esc(worstPt.name.replace(/^Near /, ''))}, ${fmt(worstPt.utc, worstPt.tz, { weekday: 'long' })} at ${clock(worstPt.utc, worstPt.tz)}.</p>` : r.missing < r.n ? '<p>No rough weather in the forecast for the hours you’re driving.</p>' : ''}
-      ${r.missing ? `<p>${r.missing === r.n ? 'This trip is' : 'Part of this trip is'} outside the 16-day forecast. Check again closer to the day.</p>` : ''}${less ? `<p class="less"><button type="button" data-max="${less.h}">Drive up to ${less.h} hours a day</button> to save a night and arrive ${fmt(less.p.arrive, endTz, { weekday: 'long' })} at ${clock(less.p.arrive, endTz)}.</p>` : ''}${alertHtml(plan)}</section>${routesHtml(o)}
+      ${r.missing ? `<p>${r.missing === r.n ? 'This trip is' : 'Part of this trip is'} outside the 16-day forecast. Check again closer to the day.</p>` : ''}${enough}${less ? `<p class="less"><button type="button" data-max="${less.h}">Drive up to ${less.h} hours a day</button> to save a night and arrive ${fmt(less.p.arrive, endTz, { weekday: 'long' })} at ${clock(less.p.arrive, endTz)}.</p>` : ''}${alertHtml(plan)}</section>${routesHtml(o)}
       ${ch.length > 1 ? `<details class="leave" id="cmp"${wasOpen ? ' open' : ''}><summary>${best !== cur && !cur.r.missing && best.r.cost < cur.r.cost ? `Leaving ${fmt(best.leave, startTz, { weekday: 'long' })} at ${clock(best.leave, startTz)} looks better` : 'Compare departure times'}</summary><div class="opts">${ch.map(c => `<button type="button" data-leave="${c.leave}" aria-pressed="${!c.h}"><span>${fmt(c.leave, startTz, { weekday: 'short' })} ${clock(c.leave, startTz)}<small>Arrive ${fmt(c.p.arrive, endTz, { weekday: 'short' })} ${clock(c.p.arrive, endTz)}</small></span><span>${c.r.missing ? 'Forecast incomplete' : c.r.rough ? `${c.r.worst.label}<small>${c.r.rough} rough ${c.r.rough > 1 ? 'hours' : 'hour'}</small>` : c.r.worst.label || 'Clear going'}</span></button>`).join('')}</div></details>` : ''}
       ${staysHtml(o)}
       ${days}`;
     drawMap(plan, pts, fit);
+    halts.forEach(s => { const p = P.at(trip.route, s.t); if (!s.end) L.marker([p.lat, p.lon], { title: stopTitle(s), icon: L.divIcon({ className: 'pin halt', html: s.gas ? 'Gas' : 'Eat', iconSize: [38, 24] }) }).addTo(layers).bindPopup(`<b>${stopTitle(s)}</b><br>${esc(stopTown(s) || 'Open road')}, ${clock(s.utc, s.tz)}`); });
   }
 
+  const needs = () => { const f = us() ? 1.609344 : 1, g = id => Math.max(0, +$(id).value || 0) * f; return { gasIn: g('gasIn'), gasEvery: g('gasEvery'), meals: { breakfast: $('eatB').value, lunch: $('eatL').value, dinner: $('eatD').value }, brk: +$('breakMin').value * 60 }; };
+  const stopTitle = s => { const m = s.meals.join(' and '), t = s.gas ? 'Gas' + (m ? ' and ' + m : '') : m; return t[0].toUpperCase() + t.slice(1); };
+  const stopTown = s => s.town && s.town.name ? [s.town.name, s.town.region].filter(Boolean).join(', ') : s.end && s.t >= trip.route.total - 1 ? trip.to.name : '';
+  function stopsHtml(list) {
+    if (!list.length) return '';
+    return `<div class="stops"><h4>Gas and meals</h4><ul>${list.map(s => {
+      const p = P.at(trip.route, s.t), town = stopTown(s), w = P.weatherAt(trip.series, s.t, s.utc), h = P.parts(s.utc, s.tz).hour, late = h >= 22 || h < 6;
+      const where = town && !(s.town && s.town.spot) ? town : `${p.lat.toFixed(4)},${p.lon.toFixed(4)}`, link = (what, text) => `<a href="https://www.google.com/maps/search/${encodeURIComponent(what + ' near ' + where)}" target="_blank" rel="noopener">${text}</a>`;
+      return `<li><b>${stopTitle(s)} ${town ? 'in ' + esc(town) : 'around here'}, ${clock(s.utc, s.tz)}</b><span>${[s.gas ? `${dist(s.since)} since ${s.first ? 'you set off' : 'the last fill-up'}` : '', s.end ? 'when you arrive' : '', w ? `${deg(w.temp)}, ${(CODES[w.code] || 'mixed').toLowerCase()}` : ''].filter(Boolean).join('. ')}</span>
+        ${s.gas && !town ? '<span class="warn care">No town sits close to the road here. Fill up earlier to be safe.</span>' : ''}${late ? '<span>Many places are closed at this hour, so check for one that’s open 24 hours.</span>' : ''}
+        <div>${s.gas ? link(late ? '24 hour gas stations' : 'gas stations', 'Gas prices and hours') : ''}${s.meals.length ? link(late ? 'restaurants open 24 hours' : 'restaurants', 'Places to eat') : ''}</div></li>`;
+    }).join('')}</ul></div>`;
+  }
   function drawMap(plan, pts, fit) {
     if (!map) {
       map = L.map('map', { scrollWheelZoom: false });
@@ -741,11 +763,13 @@
 
   // ---------- events ----------
   $('form').addEventListener('submit', e => { e.preventDefault(); loadTrip(); });
-  const nightUi = () => { $('nightOpts').hidden = !$('overnight').checked; $('longDay').hidden = !$('overnight').checked || +$('maxDrive').value <= 11; };
+  const unitUi = () => document.querySelectorAll('.unit').forEach(e => { e.textContent = us() ? 'miles' : 'km'; });
+  $('units').addEventListener('change', () => { for (const i of ['gasIn', 'gasEvery']) if (+$(i).value) $(i).value = Math.round($(i).value * (us() ? .621371 : 1.609344)); unitUi(); });
+  const nightUi = () => { unitUi(); $('nightOpts').hidden = !$('overnight').checked; $('longDay').hidden = !$('overnight').checked || +$('maxDrive').value <= 11; };
   const change = () => { nightUi(); if (trip) { save(); render(); } };
   // A very long day can't fit before an evening cut-off, so lift it. It can be set again.
   $('maxDrive').addEventListener('change', () => { if (+$('maxDrive').value > 14) $('stopBy').value = ''; });
-  ['leave', 'overnight', ...FIELDS].forEach(i => $(i).addEventListener('change', () => { if (i !== 'units') picks = {}; change(); }));
+  ['leave', 'overnight', ...FIELDS].forEach(i => $(i).addEventListener('change', () => { if (i !== 'units' && !NEEDS.includes(i)) picks = {}; change(); }));
   $('out').addEventListener('change', e => { if (e.target.dataset.count != null) { const id = e.target.id, w = stays[+e.target.dataset.count], v = +e.target.value; changeStays(() => { w.nights = v; }); return $(id)?.focus({ preventScroll: true }); } if (e.target.id === 'versus') { versus = trip.group.list[+e.target.value]; render(); return $('versus').focus({ preventScroll: true }); } if (e.target.dataset.own) return setNight(+e.target.dataset.n, e.target.dataset.own, e.target.value); if (e.target.dataset.night != null) { const n = +e.target.dataset.night; for (const k in picks) if (+k > n) delete picks[k]; picks[n] = e.target.value; render(); $('n' + n)?.focus(); } });
   $('out').addEventListener('click', e => {
     if (e.target.dataset.drive != null) {
