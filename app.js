@@ -579,18 +579,20 @@
   function nightControls(n, limits) {
     const i = n.index, s = n.set, opt = (v, label, cur) => `<option value="${v}"${String(v) === String(cur) ? ' selected' : ''}>${label}</option>`;
     const times = Array.from({ length: 48 }, (_, k) => pad(k >> 1) + (k % 2 ? ':30' : ':00'));
-    if (s.resume && !times.includes(s.resume)) { times.push(s.resume); times.sort(); }
+    // Show the time you'd really leave, so any other time, the usual one included, can be picked.
+    const at = P.parts(n.resume, n.tz), leaves = pad(at.hour) + ':' + pad(at.minute);
+    if (!times.includes(leaves)) { times.push(leaves); times.sort(); }
     const sel = (key, label, body) => `<label>${label}<select id="${key}${i}" data-own="${key}" data-n="${i}">${body}</select></label>`;
     const count = n.stay ? `<label>How many nights<select data-count="${stays.indexOf(n.stay.src)}" id="count${i}">${[1, 2, 3, 4, 5, 6, 7].map(k => opt(k, k, n.nights)).join('')}</select></label>` : '';
     return `<div class="own">${count}${!limits ? '' : sel('maxDrive', 'Most driving this day', Array.from({ length: 22 }, (_, k) => opt(k + 3, k + 3 + ' hours', s.maxDrive)).join(''))}
       ${!limits ? '' : sel('stopBy', 'Off the road by', opt('', 'Any time', s.stopBy) + times.map(t => opt(t, time12(t), s.stopBy)).join(''))}
-      ${sel('resume', 'Back on the road at', times.map(t => opt(t, time12(t), s.resume)).join(''))}</div>`;
+      ${sel('resume', 'Back on the road at', times.map(t => opt(t, time12(t), leaves)).join(''))}</div>`;
   }
   function setNight(n, key, value) {
     const base = { maxDrive: +$('maxDrive').value, stopBy: $('stopBy').value, resume: $('resume').value }, own = nights[n] = nights[n] || {};
     own[key] = key === 'maxDrive' ? +value : value;
     if (key === 'maxDrive' && own.maxDrive > 14) own.stopBy = '';
-    for (const k in own) if (own[k] === base[k]) delete own[k];
+    for (const k in own) if (k !== 'resume' && own[k] === base[k]) delete own[k]; // a picked start time always counts
     if (!Object.keys(own).length) delete nights[n];
     // Later stops move, and so does this one unless only the morning changed.
     for (const k in picks) if (+k > n || (+k === n && key !== 'resume')) delete picks[k];
@@ -633,7 +635,7 @@
           ${n.town ? '' : '<p>No town sits close to the road here. Check for lodging before you rely on this stop.</p>'}
           ${n.auto ? `<p>${n.byHours ? `Chosen to keep this day within ${n.set.maxDrive} hours of driving.` : `Chosen to get you off the road by ${time12(n.set.stopBy)}.`}</p>` : ''}
           ${nightControls(n, o.overnight)}
-          ${n.late ? `<p>You’d get in too late to leave at ${time12(n.set.resume)}, so this gives you 8 hours of rest first.</p>` : ''}
+          ${n.late ? `<p>You’d get in too late to leave at ${time12(n.set.resume)}, so this gives you 8 hours of rest first. To leave sooner, change “Back on the road at”.</p>` : n.resume - d.arrive < 6 * H ? `<p>Short night: only ${dur(n.resume - d.arrive)} off the road.</p>` : ''}
           ${n.over > 300 ? `<p>This is ${dur(n.over)} past your limit for the day, because you chose it.</p>` : ''}
           ${n.stay ? `<button type="button" data-unstay="${stays.indexOf(n.stay.src)}">Remove this night</button>` : ''}
           <a href="https://www.google.com/maps/search/${encodeURIComponent(q)}" target="_blank" rel="noopener">Find hotels here</a></section>`;
