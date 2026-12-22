@@ -1,1 +1,21 @@
-# road-trip-weather
+# Road trip weather
+
+Hour-by-hour weather along your drive, with overnight stops, route comparison, live radar and turn-by-turn directions.
+
+It's a plain web page with no build step and no accounts or keys. Trips are saved only in your own browser.
+
+## Files
+
+- `planner.js`: trip logic (hours, overnight stops, weather hazards, routes). Test it with `node planner.test.js`.
+- `app.js`: the form, plan and map
+- `nav.js`: driving mode
+- `radar.js`: radar layer
+- `vendor/`: map library, font and town list, with their licenses
+
+To run it locally: `python3 -m http.server`, then open http://localhost:8000
+
+## Data
+
+Weather from Open-Meteo, alerts from the US National Weather Service, routes from OSRM, radar from the Iowa Environmental Mesonet, maps © OpenStreetMap contributors, towns from GeoNames (CC BY 4.0). The free services are for light, personal use.
+
+Drive times are estimates and don't include traffic or closures.

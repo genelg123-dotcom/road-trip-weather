@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Road trip weather</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="description" content="Hour-by-hour weather along your drive, with overnight stops worked out for you.">
+<meta name="theme-color" content="#00427a">
+<link rel="icon" href="icon.svg"><link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="vendor/leaflet.css"><link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <form id="form" autocomplete="off">
+    <h1>Road trip weather</h1>
+    <div class="places" id="places"></div>
+    <div class="tools"><button type="button" id="addStop">Add a stop</button><button type="button" id="swap">Reverse trip</button><button type="button" id="here">Start from where I am</button></div>
+    <div class="row">
+      <label>Leaving<input type="datetime-local" id="leave" required></label>
+      <label>Rest breaks<select id="breakMin"><option value="0">None</option><option value="10">10 min every 2 h</option><option value="15" selected>15 min every 2 h</option><option value="30">30 min every 2 h</option></select></label>
+      <label>Units<select id="units"><option value="us">°F, miles</option><option value="metric">°C, km</option></select></label>
+    </div>
+    <label class="check"><input type="checkbox" id="overnight" checked> Stop for the night on long drives</label>
+    <div class="row" id="nightOpts">
+      <label>Most driving per day<select id="maxDrive"></select></label>
+      <label>Off the road by<select id="stopBy"></select></label>
+      <label>Back on the road at<input type="time" id="resume" value="08:00" required></label>
+    </div>
+    <p id="longDay" hidden>That’s a long day at the wheel. Share the driving, and stop if anyone gets sleepy.</p>
+    <button id="go">Plan my drive</button>
+    <p id="msg" role="status"></p>
+  </form>
+</header>
+<main id="main" hidden>
+  <div id="map" aria-label="Route map"></div>
+  <div id="out"></div>
+</main>
+<section id="nav" hidden aria-label="Driving directions">
+  <div id="turn"><svg id="arrow" viewBox="0 0 48 48" aria-hidden="true"></svg><div><b id="turnDist"></b><p id="turnText">Finding your location…</p><p id="turnNext"></p></div></div>
+  <div id="dash">
+    <div id="ahead"></div>
+    <div class="eta"><div><b id="eta">–</b><span id="etaTo"></span></div><div><b id="left">–</b><span id="leftTime"></span></div></div>
+    <div class="ctl"><button type="button" id="navZoom">See farther</button><button type="button" id="navVoice" aria-pressed="true">Voice on</button><button type="button" id="navEnd">End</button></div>
+  </div>
+  <button type="button" id="recenter" hidden>Back to my location</button>
+</section>
+<section id="empty">
+  <h2>Where are you headed?</h2>
+  <p>Enter a start and a destination. You’ll see the forecast for each hour at the place you’ll be by then, and a town to sleep in if the drive is too long for one day.</p>
+  <button id="example" type="button">Try Denver to Chicago</button>
+</section>
+<footer>
+  <p>Drive times don’t include live traffic or road closures. Check local alerts before you leave.</p>
+  <p>Weather by <a href="https://open-meteo.com/">Open-Meteo</a>. US alerts by the <a href="https://www.weather.gov/">National Weather Service</a>. Routes by <a href="https://project-osrm.org/">OSRM</a>. Radar by <a href="https://mesonet.agron.iastate.edu/">Iowa Environmental Mesonet</a>. Map data © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>. Towns from <a href="https://www.geonames.org/">GeoNames</a>.</p>
+</footer>
+<script src="vendor/leaflet.js"></script><script src="vendor/towns.js?v=2"></script><script src="planner.js"></script><script src="radar.js"></script><script src="nav.js"></script><script src="app.js"></script>
+</body>
+</html>

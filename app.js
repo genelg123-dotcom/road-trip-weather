@@ -1,0 +1,560 @@
+(() => {
+  const P = window.Planner, $ = id => document.getElementById(id), H = 3600;
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const TOWNS = P.parseTowns(window.TOWNS_RAW);
+  const GEO = 'https://geocoding-api.open-meteo.com/v1/search', WX = 'https://api.open-meteo.com/v1/forecast', OSRM = 'https://router.project-osrm.org/route/v1/driving/';
+  const KEY = 'road-weather-1';
+
+  let places = [null, null];   // {name, lat, lon, tz} in order: start, stops, destination
+  let trip = null;             // {route, series, along, label}
+  let nights = {}, nightsFor = ''; // per-night times, and the trip they belong to
+  let versus = null; // the route being weighed against the chosen one
+  let picks = {}, run = 0, map, layers;
+
+  // ---------- form ----------
+  for (let h = 3; h <= 24; h++) $('maxDrive').add(new Option(h + ' hours', h, h === 8, h === 8));
+  $('stopBy').add(new Option('Any time', ''));
+  for (let m = 0; m < 48; m++) { const h = m >> 1, v = `${String(h).padStart(2, '0')}:${m % 2 ? '30' : '00'}`; $('stopBy').add(new Option(`${h % 12 || 12}:${m % 2 ? '30' : '00'} ${h < 12 ? 'AM' : 'PM'}`, v, v === '20:00', v === '20:00')); }
+  const pad = n => String(n).padStart(2, '0');
+  const localValue = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  function nextHour() { const d = new Date(); d.setHours(d.getHours() + 1, 0, 0, 0); return localValue(d); }
+  const FIELDS = ['breakMin', 'units', 'maxDrive', 'stopBy', 'resume'];
+
+  function save() {
+    try { localStorage.setItem(KEY, JSON.stringify({ places, leave: $('leave').value, overnight: $('overnight').checked, nights, nightsFor, f: FIELDS.map(i => $(i).value) })); } catch {}
+  }
+  function load() {
+    $('leave').value = nextHour();
+    try {
+      const s = JSON.parse(localStorage.getItem(KEY));
+      if (!s) return;
+      places = s.places; nights = s.nights || {}; nightsFor = s.nightsFor || ''; $('overnight').checked = s.overnight;
+      FIELDS.forEach((id, i) => $(id).value = s.f[i]);
+      if ($('stopBy').selectedIndex < 0) $('stopBy').value = '20:00';
+      if (s.leave > localValue(new Date())) $('leave').value = s.leave;
+    } catch {}
+  }
+  const say = (t = '') => { $('msg').textContent = t; };
+
+  function drawPlaces() {
+    $('places').innerHTML = places.map((p, i) => {
+      const last = i === places.length - 1, name = i === 0 ? 'From' : last ? 'To' : 'Stop ' + i;
+      return `<div class="place"><label for="p${i}">${name}</label><input id="p${i}" data-i="${i}" placeholder="City or ZIP code" value="${esc(p ? p.name : '')}" role="combobox" aria-expanded="false" aria-controls="s${i}" autocomplete="off">
+        ${i && !last ? `<button type="button" class="x" data-x="${i}" aria-label="Remove stop ${i}">✕</button>` : ''}<ul class="sug" id="s${i}" role="listbox" hidden></ul></div>`;
+    }).join('');
+  }
+  async function getJSON(url, what) {
+    let r;
+    try { r = await fetch(url); } catch { throw new Error(`Couldn’t reach the ${what} service. Check your connection and try again.`); }
+    const j = await r.json().catch(() => null);
+    const daily = r.status === 429 && /daily/i.test((j && j.reason) || '');
+    if (!r.ok) throw Object.assign(new Error(daily ? `The free ${what} service has reached its daily limit for your internet connection. Try again tomorrow, or switch between Wi-Fi and cell data.` : r.status === 429 ? `The ${what} service is busy. Wait a minute and try again.` : `The ${what} service couldn’t answer (${(j && (j.reason || j.message)) || r.status}).`), { data: j, status: r.status, daily });
+    return j;
+  }
+  // Bundled US towns first ("St. Louis, MO"), then the online search for ZIP codes, landmarks and other countries.
+  async function search(q) {
+    const local = P.findTowns(q, TOWNS), [city, ...rest] = q.split(',').map(s => s.trim()), hint = rest.join(' ').toLowerCase();
+    let list = [];
+    if (!local.length || !hint) {
+      try {
+        const j = await getJSON(`${GEO}?count=${hint ? 100 : 30}&language=en&format=json&name=${encodeURIComponent(city)}`, 'place search');
+        list = (j.results || []).map(r => ({ name: [r.name, r.admin1, r.country_code === 'US' ? '' : r.country].filter(Boolean).join(', '), lat: r.latitude, lon: r.longitude, us: r.country_code === 'US', town: /^PPL/.test(r.feature_code || ''), a1: (r.admin1 || '').toLowerCase(), c: (r.country || '').toLowerCase(), cc: (r.country_code || '').toLowerCase() }));
+      } catch (e) { if (!local.length) throw e; }
+      // Never fall back to a place that contradicts what was typed after the comma.
+      if (hint) list = list.filter(r => r.a1.startsWith(hint) || r.c.startsWith(hint) || r.cc === hint || (r.us && P.stateName(hint) === r.a1));
+      list.sort((a, b) => b.us - a.us || b.town - a.town);
+    }
+    const out = [...local];
+    for (const r of list) if (!out.some(o => P.km(o.lat, o.lon, r.lat, r.lon) < 8)) out.push({ name: r.name, lat: r.lat, lon: r.lon });
+    return out.slice(0, 7);
+  }
+
+  let timer, found = [], sel = -1;
+  function closeSug() { clearTimeout(timer); document.querySelectorAll('.sug').forEach(u => { u.hidden = true; }); document.querySelectorAll('[role=combobox]').forEach(x => x.setAttribute('aria-expanded', 'false')); sel = -1; found = []; }
+  function choose(i, p) { places[i] = p; $('p' + i).value = p.name; closeSug(); }
+  $('places').addEventListener('input', e => {
+    const i = +e.target.dataset.i, q = e.target.value.trim();
+    places[i] = null; closeSug();
+    if (q.length < 2) return;
+    timer = setTimeout(async () => {
+      const list = await search(q).catch(() => []);
+      if (document.activeElement !== e.target || e.target.value.trim() !== q || !list.length) return;
+      found = list; sel = -1;
+      const u = $('s' + i);
+      u.innerHTML = list.map((p, k) => `<li role="option" id="o${k}" data-k="${k}">${esc(p.name)}</li>`).join('');
+      u.hidden = false; e.target.setAttribute('aria-expanded', 'true');
+    }, 250);
+  });
+  $('places').addEventListener('keydown', e => {
+    if (e.key === 'Escape') return closeSug();
+    if (!found.length || e.target.dataset.i == null) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault(); sel = (sel + (e.key === 'ArrowDown' ? 1 : -1) + found.length) % found.length;
+      $('s' + e.target.dataset.i).querySelectorAll('li').forEach((l, k) => l.setAttribute('aria-selected', k === sel));
+      e.target.setAttribute('aria-activedescendant', 'o' + sel);
+    } else if (e.key === 'Enter') { e.preventDefault(); choose(+e.target.dataset.i, found[Math.max(0, sel)]); }
+  });
+  $('places').addEventListener('mousedown', e => {
+    const li = e.target.closest('li');
+    if (li) { e.preventDefault(); choose(+li.closest('.place').querySelector('input').dataset.i, found[+li.dataset.k]); }
+  });
+  $('places').addEventListener('focusout', closeSug);
+  $('places').addEventListener('click', e => { if (e.target.dataset.x) { const v = typed(); v.splice(+e.target.dataset.x, 1); redraw(v); } });
+
+  // Text typed but not picked from the list must survive a redraw.
+  const typed = () => places.map((p, i) => p || $('p' + i).value);
+  function redraw(vals) { places = vals.map(v => typeof v === 'string' ? null : v); drawPlaces(); vals.forEach((v, i) => { if (typeof v === 'string') $('p' + i).value = v; }); }
+  $('addStop').onclick = () => { const v = typed(); if (v.length > 7) return say('You can add up to six stops.'); v.splice(-1, 0, ''); redraw(v); $('p' + (v.length - 2)).focus(); };
+  $('swap').onclick = () => redraw(typed().reverse());
+  $('here').onclick = () => {
+    if (!navigator.geolocation) return say('This browser can’t share your location.');
+    say('Finding you…');
+    navigator.geolocation.getCurrentPosition(g => {
+      const { latitude: lat, longitude: lon } = g.coords, n = P.nameAt(lat, lon, TOWNS), v = typed();
+      v[0] = { name: n ? `Near ${n.name}, ${n.region}` : 'My location', lat, lon, tz: Intl.DateTimeFormat().resolvedOptions().timeZone };
+      redraw(v); $('leave').value = localValue(new Date()); say();
+    }, () => say('Couldn’t get your location. Allow location access, or type a city.'), { timeout: 15000 });
+  };
+
+  async function forecast(route, max) {
+    const pts = P.samples(route, max), vars = 'temperature_2m,apparent_temperature,precipitation_probability,precipitation,snowfall,weather_code,wind_speed_10m,wind_gusts_10m,visibility,is_day';
+    let w = await getJSON(`${WX}?latitude=${pts.map(p => p.lat.toFixed(3))}&longitude=${pts.map(p => p.lon.toFixed(3))}&hourly=${vars}&timeformat=unixtime&timezone=auto&forecast_days=16`, 'weather');
+    if (!Array.isArray(w)) w = [w];
+    return w.map((x, i) => { const h = x.hourly; return { t: pts[i].t, tz: x.timezone, time: h.time, temp: h.temperature_2m, feels: h.apparent_temperature, pop: h.precipitation_probability, precip: h.precipitation, snow: h.snowfall, code: h.weather_code, wind: h.wind_speed_10m, gust: h.wind_gusts_10m, vis: h.visibility, day: h.is_day }; });
+  }
+
+  // ---------- load a trip ----------
+  async function loadTrip() {
+    const id = ++run, btn = $('go');
+    btn.disabled = true;
+    try {
+      for (let i = 0; i < places.length; i++) if (!places[i]) {
+        const q = $('p' + i).value.trim();
+        if (!q) throw new Error(i === 0 ? 'Enter where you’re starting from.' : i === places.length - 1 ? 'Enter where you’re going.' : `Enter a place for stop ${i}, or remove it.`);
+        say('Looking up ' + q + '…');
+        const r = await search(q);
+        if (!r.length) throw new Error(`No place found for “${q}”. Check the spelling, or try a nearby city.`);
+        choose(i, r[0]);
+      }
+      say('Finding the route…');
+      let o;
+      try {
+        o = await getJSON(OSRM + places.map(p => p.lon.toFixed(5) + ',' + p.lat.toFixed(5)).join(';') + '?overview=full&geometries=geojson&annotations=duration,distance' + (places.length === 2 ? '&alternatives=3' : ''), 'route');
+      } catch (e) { if (e.data && e.data.code === 'NoRoute') throw new Error('There’s no driving route between those places.'); throw e; }
+      const route = P.buildRoute(o.routes[0]);
+      if (route.total < 60) throw new Error('Those places are the same. Pick a different destination.');
+      say('Getting the forecast along the way…');
+      const series = await forecast(route);
+      if (id !== run) return;
+      trip = makeTrip(o.routes[0], places, series, route);
+      trip.group = { list: [trip], state: 'loading' };
+      const key = places.map(p => p.lat.toFixed(2) + ',' + p.lon.toFixed(2)).join(';');
+      if (key !== nightsFor) { nights = {}; nightsFor = key; }
+      picks = {}; save(); say();
+      $('empty').hidden = true; $('main').hidden = false;
+      render(true); loadAlerts(trip); findRoutes(trip, o.routes.slice(1), [...places]);
+      if (innerWidth < 960) $('main').scrollIntoView({ behavior: 'smooth' });
+    } catch (e) { if (id === run) say(e.message); }
+    finally { if (id === run) btn.disabled = false; }
+  }
+
+  // pts: every point sent to the router; ones marked shape only steer the route.
+  function makeTrip(r, pts, series, route = P.buildRoute(r)) {
+    const stops = r.legs.slice(0, -1).map((l, i) => ({ ...pts[i + 1], t: route.ends[i] })).filter(p => !p.shape).map(({ t, name, lat, lon }) => ({ t, name, lat, lon }));
+    return { route, series, along: P.townsAlong(route, TOWNS), stops, from: pts[0], to: pts[pts.length - 1] };
+  }
+  // Looks for up to three other sensible routes once the first plan is on screen.
+  async function findRoutes(main, extra, pts) {
+    const g = main.group, current = () => trip && trip.group === g, tries = extra.map(r => ({ r, pts }));
+    let failed = 0;
+    const ask = (list, opt) => getJSON(OSRM + list.map(p => p.lon.toFixed(5) + ',' + p.lat.toFixed(5)).join(';') + '?overview=full&geometries=geojson' + opt, 'route');
+    // Vary the longest stretch between places, steering through a city off the main road.
+    let k = 0;
+    for (let i = 1; i < pts.length - 1; i++) if (P.km(pts[i].lat, pts[i].lon, pts[i + 1].lat, pts[i + 1].lon) > P.km(pts[k].lat, pts[k].lon, pts[k + 1].lat, pts[k + 1].lon)) k = i;
+    for (const w of P.altCities(main.route, pts[k], pts[k + 1], TOWNS)) {
+      try {
+        // Steer by a point on the highway before the city, so the route can go around downtown.
+        const lead = P.buildRoute((await ask([pts[k], w], '')).routes[0]), v = { ...P.at(lead, Math.max(lead.total * .5, lead.total - 1500)), shape: true };
+        const via = [...pts.slice(0, k + 1), v, ...pts.slice(k + 1)];
+        tries.push({ r: (await ask(via, '&annotations=duration,distance')).routes[0], pts: via });
+      } catch { failed++; }
+      if (!current()) return;
+    }
+    for (const c of tries) c.route = P.buildRoute(c.r);
+    tries.sort((a, b) => a.route.total - b.route.total);
+    for (const c of tries) {
+      const route = c.route;
+      if (g.list.length >= 4 || route.total > main.route.total * 1.35) continue;
+      if (g.list.some(o => P.overlap(route, o.route) > .8)) continue;
+      try {
+        // The free weather service has a per-minute limit; wait it out once rather than give up.
+        const series = await forecast(route, 18).catch(e => {
+          if (e.status !== 429 || e.daily || g.waited) throw e;
+          g.waited = true;
+          return new Promise(ok => setTimeout(ok, 62000)).then(() => { if (!current()) throw e; return forecast(route, 18); });
+        });
+        if (!current()) return;
+        g.list.push({ ...makeTrip(c.r, c.pts, series, route), group: g });
+      } catch (e) { failed++; if (e.daily) g.why = e.message; }
+    }
+    if (!current()) return;
+    for (const t of g.list) t.name = P.routeName(t.along, g.list.filter(o => o !== t).map(o => o.along), t.route.total);
+    g.state = failed && g.list.length === 1 ? 'failed' : 'done';
+    render(g.list.length > 1);
+    for (const t of g.list) if (t !== main && current()) await loadAlerts(t, 15);
+  }
+  function routesHtml(o) {
+    const g = trip.group;
+    if (g.state === 'loading') return '<p class="soft">Looking for other routes to compare…</p>';
+    if (g.list.length < 2) return `<p class="soft">${g.state === 'failed' ? 'Other routes couldn’t be loaded. ' + (g.why || 'Plan the trip again to retry.') : 'No other sensible route found.'} To force a different road, add a stop on it.</p>`;
+    const rows = g.list.map((t, k) => {
+      const p = P.plan(t.route, o, x => tzAt(x, t), t.along, t === trip ? picks : {}), r = P.rate(p, t.series);
+      return { t, k, p, r, al: t.alerts ? alertsFor(p, t).filter(a => /Warning/.test(a.event)) : [] };
+    });
+    const cur = rows.find(r => r.t === trip), clear = rows.filter(r => !r.r.missing), 
+      // A route has to spare you at least one rough hour before it's called better.
+      best = clear.reduce((a, b) => b.r.cost <= a.r.cost - 4 ? b : a, clear.includes(cur) ? cur : clear[0]);
+    const fast = Math.min(...rows.map(r => r.t.route.total)), hrs = n => n + (n === 1 ? ' rough hour' : ' rough hours'), endTz = tzAt(trip.route.total);
+    const title = !best || clear.length < rows.length ? 'Compare routes' : best === cur ? (rows.some(r => r.r.cost >= cur.r.cost + 4) ? 'You’re on the route with the best weather' : 'The weather is about the same on every route') : `Better weather via ${esc(best.t.name || 'another route')}`;
+    const less = best && best !== cur ? cur.r.rough - best.r.rough : 0, more = best ? best.t.route.total - trip.route.total : 0;
+    const trade = best && best !== cur && clear.length === rows.length ? `<p>${less > 0 ? hrs(less).replace(' ', ' fewer ') : 'Milder weather'}, with ${Math.abs(more) < 60 ? 'the same' : dur(Math.abs(more)) + (more > 0 ? ' more' : ' less')} driving.</p>` : '';
+    return `<section class="routes"><h3>${title}</h3>${trade}<div class="opts">${rows.map(({ t, k, p, r, al }) => {
+      const extra = t.route.total - fast;
+      return `<button type="button" data-route="${k}" aria-pressed="${t === trip}"><span>${t.name ? 'Via ' + esc(t.name) : 'Route ' + (k + 1)}<small>${dur(t.route.total)}, ${dist(t.route.dist)}${extra < 60 ? ', fastest' : `, ${dur(extra)} longer`}</small><small>Arrive ${fmt(p.arrive, endTz, { weekday: 'short' })} ${clock(p.arrive, endTz)}</small></span>
+        <span>${r.missing ? 'Forecast incomplete' : r.rough ? `${r.worst.label}<small>${hrs(r.rough)}</small>` : r.worst.label || 'Clear going'}${al.length ? `<small><b>${esc([...new Set(al.map(a => a.event))].join(', '))}</b></small>` : ''}</span></button>`;
+    }).join('')}</div>${versusHtml(rows)}</section>`;
+  }
+
+  // ---------- weigh two routes ----------
+  const hoursOf = n => { const h = Math.round(n); return h + (h === 1 ? ' hour' : ' hours'); };
+  const viaName = t => t.name ? 'via ' + t.name : 'route ' + (trip.group.list.indexOf(t) + 1);
+  function describe(row) {
+    const { t, p, al } = row, f = P.facts(p, t.series), stamp = (u, x) => fmt(u, tzAt(x, t), { weekday: 'short' }) + ' ' + clock(u, tzAt(x, t));
+    const place = x => { const q = P.at(t.route, x), n = P.nameAt(q.lat, q.lon, TOWNS); return n ? n.name + ', ' + n.region : 'open road'; };
+    const runs = f.runs.map(r => r.n === 1 ? `${r.label} near ${place(r.t0)}, ${stamp(r.utc0, r.t0)}` : `${r.label} from ${place(r.t0)} to ${place(r.t1)}, ${stamp(r.utc0, r.t0)} to ${clock(r.utc1, tzAt(r.t1, t))}`);
+    return { t, p, f, runs, place, stamp, warn: [...new Set(al.map(a => a.event))], nights: p.days.length - 1, score: f.cost + 10 * new Set(al.map(a => a.event)).size };
+  }
+  // What a does better than b, most important first.
+  function strengths(a, b) {
+    const out = [], fewer = (x, y) => y - x;
+    if (!a.f.missing && !b.f.missing) {
+      if (!a.warn.length && b.warn.length) out.push('No official weather warnings');
+      if (fewer(a.f.rough, b.f.rough) >= 1) out.push(a.f.rough ? `${hoursOf(b.f.rough - a.f.rough).replace(' ', ' fewer rough ')}` : 'No rough weather in the forecast');
+      if (fewer(a.f.winter, b.f.winter) >= 1) out.push(a.f.winter ? `Less snow and ice: ${hoursOf(a.f.winter)} instead of ${b.f.winter}` : 'No snow or ice expected');
+      if (b.f.gust.v - a.f.gust.v >= 12) out.push(`Calmer: top gusts ${speed(a.f.gust.v)} instead of ${speed(b.f.gust.v)}`);
+      if (a.f.low.v - b.f.low.v >= 3) out.push(`Warmer: lowest ${deg(a.f.low.v)} instead of ${deg(b.f.low.v)}`);
+      if (b.f.dark - a.f.dark >= 1) out.push(`${hoursOf(b.f.dark - a.f.dark)} less driving in the dark`);
+    }
+    if (b.t.route.total - a.t.route.total >= 600) out.push(dur(b.t.route.total - a.t.route.total) + ' less driving');
+    if (b.t.route.dist - a.t.route.dist >= 25) out.push(dist(b.t.route.dist - a.t.route.dist) + ' shorter');
+    if (b.nights > a.nights) out.push(b.nights - a.nights === 1 ? 'One less night away' : `${b.nights - a.nights} fewer nights away`);
+    return out;
+  }
+  function verdict(a, b) {
+    const cap = s => s[0].toUpperCase() + s.slice(1);
+    if (a.f.missing || b.f.missing) return 'Part of the forecast isn’t available yet, so this compares driving only. Check again closer to the day.';
+    const [mild, harsh] = a.score <= b.score ? [a, b] : [b, a], extra = mild.t.route.total - harsh.t.route.total, m = cap(viaName(mild.t));
+    if (harsh.score - mild.score < 4) return Math.abs(extra) < 600 ? 'These two are close to even on both weather and time.' : `The weather is about even, so the shorter drive ${viaName(extra > 0 ? harsh.t : mild.t)} makes sense.`;
+    if (extra < 600) return `${m} looks better: milder weather without a longer drive.`;
+    if (harsh.warn.length && !mild.warn.length) return `${m} looks safer. It adds ${dur(extra)} of driving, but avoids the ${harsh.warn.join(' and ')}.`;
+    return extra > 2.5 * H ? `${m} has milder weather, but adds ${dur(extra)} of driving. More hours at the wheel is a risk too, so waiting for better weather may beat both.` : `${m} has milder weather and adds ${dur(extra)} of driving.`;
+  }
+  function claudeText(a, b) {
+    const one = (d, tag) => `${tag}: ${viaName(d.t)}\n- ${dist(d.t.route.dist)}, ${dur(d.t.route.total)} of driving, ${d.nights} overnight ${d.nights === 1 ? 'stop' : 'stops'}\n- Leave ${d.stamp(d.p.leave, 0)}, arrive ${d.stamp(d.p.arrive, d.t.route.total)}\n` +
+      d.p.days.filter(x => x.night).map(x => `- Sleep near ${d.place(x.to)}, arrive ${d.stamp(x.arrive, x.to)}\n`).join('') +
+      (d.f.low ? `- Coldest ${deg(d.f.low.v)} near ${d.place(d.f.low.t)}. Top gusts ${speed(d.f.gust.v)} near ${d.place(d.f.gust.t)}. About ${hoursOf(d.f.dark)} in the dark.\n` : '') +
+      `- Warnings in effect as I pass: ${d.warn.join(', ') || 'none found'}\n- Rough stretches: ${d.runs.slice(0, 8).join('; ') || 'none in the forecast'}${d.f.missing ? '\n- Part of this trip is beyond the forecast' : ''}`;
+    return `Help me choose between two driving routes from ${trip.from.name} to ${trip.to.name}, mostly by weather. Go through the pros and cons of each, say which you’d pick and why, then ask me anything that could change your answer (vehicle, tires, who’s driving, how flexible we are).\n\n${one(a, 'Route A')}\n\n${one(b, 'Route B')}\n\nForecast checked ${new Date().toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })}. Drive times don’t include traffic or closures.`;
+  }
+  function versusHtml(rows) {
+    const others = rows.filter(r => r.t !== trip), score = r => r.r.cost + 10 * r.al.length;
+    const other = others.find(r => r.t === versus) || others.reduce((a, b) => score(b) < score(a) ? b : a);
+    const a = describe(rows.find(r => r.t === trip)), b = describe(other), text = claudeText(a, b);
+    const card = (d, e, title) => {
+      const good = strengths(d, e), bad = [...d.warn.map(w => w + ' in effect as you pass'), ...d.runs.slice(0, 5)];
+      if (d.runs.length > 5) bad.push(`${d.runs.length - 5} more rough stretches`);
+      const list = x => `<ul>${x.map(s => `<li>${esc(s)}</li>`).join('')}</ul>`;
+      return `<div><h4>${title}<br>${esc(viaName(d.t))}</h4><b>Pros</b>${good.length ? list(good) : '<p>No clear advantage</p>'}<b class="care">Watch for</b>${bad.length ? list(bad) : `<p>${d.f.missing ? 'Forecast incomplete' : 'Nothing rough in the forecast'}</p>`}</div>`;
+    };
+    return `<section class="versus"><h3>Pros and cons</h3><label>Compare your route with<select id="versus">${others.map(r => `<option value="${r.k}"${r === other ? ' selected' : ''}>${esc(viaName(r.t)[0].toUpperCase() + viaName(r.t).slice(1))}</option>`).join('')}</select></label>
+      <p class="verdict">${esc(verdict(a, b))}</p><div class="two">${card(a, b, 'Your route')}${card(b, a, 'The other route')}</div>
+      <div class="talk"><a class="btn" href="https://claude.ai/new?q=${esc(encodeURIComponent(text))}" target="_blank" rel="noopener">Talk it over with Claude</a><button type="button" id="copyTrip">Copy the comparison</button></div>
+      <p class="soft">Opens a Claude chat with both routes filled in. Nothing is sent until you tap it.</p><textarea id="tripText" readonly hidden aria-label="Route comparison">${esc(text)}</textarea></section>`;
+  }
+
+  // Official US alerts for points along the road. Loads after the plan is on screen.
+  async function loadAlerts(mine, max = 30) {
+    const step = Math.max(1, Math.ceil(mine.series.length / max)), pts = mine.series.filter((_, i) => i % step === 0 || i === mine.series.length - 1);
+    let failed = 0;
+    const got = await Promise.all(pts.map(async s => {
+      const p = P.at(mine.route, s.t);
+      try {
+        const r = await fetch(`https://api.weather.gov/alerts/active?point=${+p.lat.toFixed(4)},${+p.lon.toFixed(4)}`);
+        if (!r.ok) { if (r.status >= 500 || r.status === 429) failed++; return { t: s.t, list: [] }; } // 4xx: outside the US
+        return { t: s.t, list: (await r.json()).features.map(f => f.properties) };
+      } catch { failed++; return { t: s.t, list: [] }; }
+    }));
+    if (!trip || trip.group !== mine.group) return;
+    mine.alerts = got; mine.alertsFailed = failed; render();
+  }
+  function alertsFor(plan, tr = trip) {
+    const out = new Map();
+    for (const d of plan.days) for (const c of d.points) {
+      let near = tr.alerts[0];
+      for (const a of tr.alerts) if (Math.abs(a.t - c.t) < Math.abs(near.t - c.t)) near = a;
+      for (const a of near.list) {
+        const from = Date.parse(a.onset || a.effective) / 1000, to = Date.parse(a.ends || a.expires) / 1000;
+        if (c.utc + H < from || c.utc > to || out.has(a.event)) continue;
+        out.set(a.event, { ...a, c, to });
+      }
+    }
+    return [...out.values()];
+  }
+  function alertHtml(plan) {
+    if (!trip.alerts) return '';
+    const list = alertsFor(plan), fail = trip.alertsFailed ? '<p>Some National Weather Service alerts couldn’t be loaded. Check weather.gov before you leave.</p>' : '';
+    if (!list.length) return fail;
+    return `<div class="alerts"><h3>Weather alerts on your route</h3>${list.map(a => {
+      const p = P.at(trip.route, a.c.t), n = P.nameAt(p.lat, p.lon, TOWNS), tz = tzAt(a.c.t);
+      return `<details><summary><b>${esc(a.event)}</b> ${n ? 'near ' + esc(n.name + ', ' + n.region) : ''}, in effect when you pass ${fmt(a.c.utc, tz, { weekday: 'long' })} at ${clock(a.c.utc, tz)}</summary><p>${esc(a.description || a.headline || '')}</p>${a.instruction ? `<p>${esc(a.instruction)}</p>` : ''}</details>`;
+    }).join('')}</div>${fail}`;
+  }
+
+  // ---------- formatting ----------
+  const us = () => $('units').value === 'us';
+  const deg = c => Math.round(us() ? c * 1.8 + 32 : c) + '°';
+  const dist = k => Math.round(us() ? k * .621371 : k).toLocaleString() + (us() ? ' mi' : ' km');
+  const speed = k => Math.round(us() ? k * .621371 : k) + (us() ? ' mph' : ' km/h');
+  const dur = s => { const m = Math.round(s / 60), h = Math.floor(m / 60); return (h ? h + ' h ' : '') + (m % 60 || !h ? m % 60 + ' min' : ''); };
+  const fmt = (u, tz, o) => new Intl.DateTimeFormat('en-US', { timeZone: tz, ...o }).format(u * 1000);
+  const clock = (u, tz) => fmt(u, tz, { hour: 'numeric', minute: '2-digit' });
+  const dayName = (u, tz) => fmt(u, tz, { weekday: 'long', month: 'short', day: 'numeric' });
+  const zone = (u, tz) => new Intl.DateTimeFormat('en-US', { timeZone: tz, timeZoneName: 'short' }).formatToParts(u * 1000).find(p => p.type === 'timeZoneName').value;
+  const CODES = { 0: 'Clear', 1: 'Mostly clear', 2: 'Partly cloudy', 3: 'Cloudy', 45: 'Fog', 48: 'Icy fog', 51: 'Light drizzle', 53: 'Drizzle', 55: 'Heavy drizzle', 56: 'Freezing drizzle', 57: 'Freezing drizzle', 61: 'Light rain', 63: 'Rain', 65: 'Heavy rain', 66: 'Freezing rain', 67: 'Freezing rain', 71: 'Light snow', 73: 'Snow', 75: 'Heavy snow', 77: 'Snow grains', 80: 'Light showers', 81: 'Showers', 82: 'Heavy showers', 85: 'Snow showers', 86: 'Heavy snow showers', 95: 'Thunderstorms', 96: 'Thunderstorms, hail', 99: 'Thunderstorms, hail' };
+  function icon(w) {
+    if (!w) return '<svg viewBox="0 0 40 40" aria-hidden="true"></svg>';
+    const c = w.code, sun = w.day ? '<circle cx="CX" cy="CY" r="R" fill="#f5b301"/>' : '<path d="M22 6a13 13 0 1 0 12 19A11 11 0 0 1 22 6z" fill="#8fa9c4"/>';
+    const orb = (x, y, r) => sun.replace('CX', x).replace('CY', y).replace('R', r);
+    const cloud = '<path d="M11 28a7 7 0 0 1 .6-14A9.5 9.5 0 0 1 29.500 13 7.500 7.500 0 0 1 30 28z" fill="#9fb0bf"/>';
+    const drops = (col, d) => `<path d="${d}" stroke="${col}" stroke-width="2.600" stroke-linecap="round" fill="none"/>`;
+    let s;
+    if (c <= 1) s = orb(20, 20, 11);
+    else if (c === 2) s = orb(26, 13, 8) + cloud;
+    else if (c === 3) s = cloud;
+    else if (c <= 48) s = drops('#9fb0bf', 'M7 13h26M11 20h22M7 27h22');
+    else if (c >= 95) s = cloud + '<path d="M21 22l-6 9h5l-2 7 8-10h-5l3-6z" fill="#f5b301"/>';
+    else if ((c >= 71 && c <= 77) || c === 85 || c === 86) s = cloud + drops('#58b4e8', 'M12 33v.1M20 33v.1M28 33v.1M16 37v.1M24 37v.1');
+    else s = cloud + drops([56, 57, 66, 67].includes(c) ? '#e0526a' : '#2f86d0', 'M13 32l-2 5M21 32l-2 5M29 32l-2 5');
+    return `<svg viewBox="0 0 40 40" aria-hidden="true">${s}</svg>`;
+  }
+  const tzAt = (t, tr = trip) => { let s = tr.series[0]; for (const x of tr.series) if (Math.abs(x.t - t) < Math.abs(s.t - t)) s = x; return s.tz; };
+  const col = l => `var(--l${l})`;
+
+  // ---------- show the plan ----------
+  function options() {
+    const [d, t] = $('leave').value.split('T'), [y, mo, da] = d.split('-').map(Number), [h, mi] = t.split(':').map(Number);
+    return { leave: P.localToUtc(y, mo, da, h, mi, tzAt(0)), overnight: $('overnight').checked, maxDrive: +$('maxDrive').value, stopBy: $('stopBy').value, resume: $('resume').value, breakMin: +$('breakMin').value, nights };
+  }
+  function leaveChoices(o) {
+    const now = Date.now() / 1000, rows = [];
+    for (const h of [-6, -3, 0, 3, 6, 12, 24]) {
+      const leave = o.leave + h * H;
+      if (h && leave < now - 600) continue;
+      const p = P.plan(trip.route, { ...o, leave }, tzAt, trip.along, h ? {} : picks), r = P.rate(p, trip.series);
+      if (h && r.missing) continue;
+      rows.push({ h, leave, p, r });
+    }
+    return rows;
+  }
+  // Would a slightly longer day (up to 3 h more, 12 h at most) save a night?
+  function saveNight(o, plan) {
+    if (!o.overnight || plan.days.length < 2) return null;
+    for (let h = o.maxDrive + 1; h <= Math.min(12, o.maxDrive + 3); h++) {
+      const p = P.plan(trip.route, { ...o, maxDrive: h }, tzAt, trip.along);
+      if (p.days.length < plan.days.length) return { h, p };
+    }
+    return null;
+  }
+  function nightWeather(n) {
+    let low = Infinity, wet = 0, worst = { level: 0, label: '' }, any = false;
+    for (let u = n.arrive; u <= n.resume; u += H) {
+      const w = P.weatherAt(trip.series, n.t, u); if (!w) continue;
+      any = true; low = Math.min(low, w.temp); wet = Math.max(wet, w.pop || 0);
+      const h = P.hazard(w); if (h.level > worst.level) worst = h;
+    }
+    return any ? { low, wet, worst } : null;
+  }
+
+  // Where a day's drive goes: the stops passed that day, then the overnight town or destination.
+  function dayTargets(d) {
+    const end = d.night ? { ...P.at(trip.route, d.to), ...(d.night.town || {}), name: d.night.town ? d.night.town.name + ', ' + d.night.town.region : 'Tonight’s stop' } : trip.to;
+    return [...trip.stops.filter(s => s.t > d.from && s.t < d.to), end];
+  }
+  // On a route that isn't the fastest, add points that keep directions on it.
+  function shaped(d, gap) {
+    const list = dayTargets(d), main = trip.group.list[0];
+    if (trip === main) return list;
+    const end = list.pop();
+    return [...list, ...P.shapePoints(trip.route, main.route, d.from, d.to, gap)].sort((a, b) => a.t - b.t).concat(end);
+  }
+  function gmaps(d) { // no origin: Google Maps starts from the phone's location; phones allow only three stops
+    let list = shaped(d, Math.max(3600, (d.to - d.from) / 2));
+    while (list.length > 4 && list.some(p => p.shape)) list.splice(list.findIndex(p => p.shape), 1);
+    const all = list.map(p => p.lat.toFixed(5) + ',' + p.lon.toFixed(5)), end = all.pop();
+    return 'https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=' + end + (all.length ? '&waypoints=' + encodeURIComponent(all.join('|')) : '');
+  }
+
+  const time12 = v => { const [h, m] = v.split(':').map(Number); return `${h % 12 || 12}:${pad(m)} ${h < 12 ? 'AM' : 'PM'}`; };
+  // The three settings for one night. Ids are stable so focus survives a redraw.
+  function nightControls(n) {
+    const i = n.index, s = n.set, opt = (v, label, cur) => `<option value="${v}"${String(v) === String(cur) ? ' selected' : ''}>${label}</option>`;
+    const times = Array.from({ length: 48 }, (_, k) => pad(k >> 1) + (k % 2 ? ':30' : ':00'));
+    if (s.resume && !times.includes(s.resume)) { times.push(s.resume); times.sort(); }
+    const sel = (key, label, body) => `<label>${label}<select id="${key}${i}" data-own="${key}" data-n="${i}">${body}</select></label>`;
+    return `<div class="own">${sel('maxDrive', 'Most driving this day', Array.from({ length: 22 }, (_, k) => opt(k + 3, k + 3 + ' hours', s.maxDrive)).join(''))}
+      ${sel('stopBy', 'Off the road by', opt('', 'Any time', s.stopBy) + times.map(t => opt(t, time12(t), s.stopBy)).join(''))}
+      ${sel('resume', 'Back on the road at', times.map(t => opt(t, time12(t), s.resume)).join(''))}</div>`;
+  }
+  function setNight(n, key, value) {
+    const base = { maxDrive: +$('maxDrive').value, stopBy: $('stopBy').value, resume: $('resume').value }, own = nights[n] = nights[n] || {};
+    own[key] = key === 'maxDrive' ? +value : value;
+    if (key === 'maxDrive' && own.maxDrive > 14) own.stopBy = '';
+    for (const k in own) if (own[k] === base[k]) delete own[k];
+    if (!Object.keys(own).length) delete nights[n];
+    // Later stops move, and so does this one unless only the morning changed.
+    for (const k in picks) if (+k > n || (+k === n && key !== 'resume')) delete picks[k];
+    save(); render(); $(key + n)?.focus({ preventScroll: true });
+  }
+
+  function render(fit) {
+    if (!trip || !$('leave').value || !$('resume').value) return;
+    const o = options(), plan = P.plan(trip.route, o, tzAt, trip.along, picks), r = P.rate(plan, trip.series);
+    const endTz = tzAt(trip.route.total), startTz = tzAt(0), nights = plan.days.length - 1, rests = plan.days.reduce((s, d) => s + d.arrive - d.leave - (d.to - d.from), 0);
+    const pts = [];
+    const near = p => { const n = P.nameAt(p.lat, p.lon, TOWNS); return n ? (n.d < 8 ? '' : 'Near ') + n.name + ', ' + n.region : 'Open road'; };
+
+    let worstPt = null;
+    const days = plan.days.map((d, di) => {
+      const passed = new Set();
+      const rows = d.points.map((c, i) => {
+        const pos = P.at(trip.route, c.t), w = P.weatherAt(trip.series, c.t, c.utc), hz = P.hazard(w), tz = tzAt(c.t);
+        const prevTz = i ? tzAt(d.points[i - 1].t) : (di ? tz : null);
+        let name = c.t === 0 ? trip.from.name : c.t >= trip.route.total ? trip.to.name : c.end && d.night && d.night.town ? d.night.town.name + ', ' + d.night.town.region : di && c.start && plan.days[di - 1].night.town ? plan.days[di - 1].night.town.name + ', ' + plan.days[di - 1].night.town.region : near(pos);
+        const via = trip.stops.filter(s => !passed.has(s) && s.t > (i ? d.points[i - 1].t : d.from - 1) && s.t <= c.t);
+        via.forEach(s => passed.add(s));
+        const k = pts.push({ ...pos, w, hz, name, utc: c.utc, tz }) - 1;
+        if (hz.level > 1 && (!worstPt || P.rank(hz) > P.rank(worstPt.hz))) worstPt = pts[k];
+        const bits = !w ? ['No forecast this far ahead yet'] : [
+          CODES[w.code] || 'Mixed', w.pop >= 10 ? w.pop + '% chance of precipitation' : '', 'wind ' + speed(w.wind) + (w.gust > w.wind * 1.4 && w.gust > 30 ? ', gusts ' + speed(w.gust) : ''),
+          Math.abs(w.feels - w.temp) >= 4 ? 'feels like ' + deg(w.feels) : ''].filter(Boolean);
+        return `<li data-k="${k}" style="--c:${col(hz.level)}"><time>${clock(c.utc, tz)}${tz !== prevTz && (prevTz === null || zone(c.utc, tz) !== zone(c.utc, prevTz)) ? `<small>${esc(zone(c.utc, tz))}</small>` : ''}</time><i class="lane"></i>${icon(w)}
+          <div class="where"><b>${esc(name)}</b><span>${hz.level ? `<em>${hz.label}.</em> ` : ''}${esc(bits.join(', '))}</span>${via.length ? `<span>Passed ${esc(via.map(s => s.name).join(', '))}</span>` : ''}</div><span class="deg">${w ? deg(w.temp) : '–'}</span></li>`;
+      }).join('');
+      const a = P.at(trip.route, d.from), b = P.at(trip.route, d.to);
+      let night = '';
+      if (d.night) {
+        const n = d.night, pos = P.at(trip.route, d.to), nw = nightWeather({ t: d.to, arrive: d.arrive, resume: n.resume });
+        const label = n.town ? `${n.town.name}, ${n.town.region}` : near(pos), q = n.town ? 'hotels near ' + label : `hotels near ${pos.lat.toFixed(4)},${pos.lon.toFixed(4)}`;
+        const morning = P.weatherAt(trip.series, d.to, n.resume);
+        night = `<section class="night"><h3>Sleep in ${esc(label)}</h3><dl><div><dt>Arrive</dt><dd>${clock(d.arrive, n.tz)}</dd></div><div><dt>Leave ${fmt(n.resume, n.tz, { weekday: 'long' })}</dt><dd>${clock(n.resume, n.tz)}</dd></div><div><dt>Time off the road</dt><dd>${dur(Math.round((n.resume - d.arrive) / 900) * 900)}</dd></div>
+          ${nw ? `<div><dt>Overnight low</dt><dd>${deg(nw.low)}</dd></div><div><dt>Overnight weather</dt><dd>${nw.worst.level ? nw.worst.label : nw.wet >= 30 ? nw.wet + '% chance of precipitation' : 'Quiet'}</dd></div>` : ''}${morning ? `<div><dt>When you leave</dt><dd>${deg(morning.temp)}, ${(CODES[morning.code] || 'mixed').toLowerCase()}</dd></div>` : ''}</dl>
+          ${n.options.length > 1 ? `<label>Stop somewhere else<select id="n${n.index}" data-night="${n.index}">${n.options.map(w => `<option value="${esc(w.id)}"${n.town && w.id === n.town.id ? ' selected' : ''}>${esc(w.name + ', ' + w.region)}: arrive ${clock(d.leave + P.wall(w.t - d.from, o.breakMin * 60), tzAt(w.t))}</option>`).join('')}</select></label>` : ''}
+          ${n.town ? '' : '<p>No town sits close to the road here. Check for lodging before you rely on this stop.</p>'}
+          ${n.auto ? `<p>${n.byHours ? `Chosen to keep this day within ${n.set.maxDrive} hours of driving.` : `Chosen to get you off the road by ${time12(n.set.stopBy)}.`}</p>` : ''}
+          ${nightControls(n)}
+          <a href="https://www.google.com/maps/search/${encodeURIComponent(q)}" target="_blank" rel="noopener">Find hotels here</a></section>`;
+      }
+      return `<section class="day"><h3>${nights ? `Day ${di + 1}: ` : ''}${dayName(d.leave, tzAt(d.from))}</h3><p>${dist(b.km - a.km)}, ${dur(d.to - d.from)} of driving</p>${o.overnight && o.nights[di] ? `<p class="mine">This day has its own times. <button type="button" data-reset="${di}">Use the usual times</button></p>` : ''}<div class="drive"><button type="button" data-drive="${di}">Start driving</button><a href="${esc(gmaps(d))}" target="_blank" rel="noopener">Open in Google Maps</a></div><ol class="hours">${rows}</ol>${night}</section>`;
+    }).join('');
+
+    const ch = leaveChoices(o), cur = ch.find(c => !c.h), less = saveNight(o, plan), wasOpen = $('cmp')?.open;
+    // Only recommend setting off between 5 AM and 8 PM.
+    const best = ch.reduce((a, b) => { const h = P.parts(b.leave, startTz).hour; return h >= 5 && h < 20 && b.r.cost < a.r.cost ? b : a; }, cur);
+    const past = o.leave < Date.now() / 1000 - H;
+    const sameDay = dayName(plan.arrive, endTz) === dayName(plan.leave, startTz);
+    $('out').innerHTML = `<section class="sum"><h2>Arrive ${sameDay ? 'at' : fmt(plan.arrive, endTz, { weekday: 'long' }) + ' at'} ${clock(plan.arrive, endTz)}</h2>
+      <p>${esc(trip.from.name)} to ${esc(trip.to.name)}: ${dist(trip.route.dist)}, ${dur(plan.drive)} of driving${nights ? `, ${nights} ${nights > 1 ? 'nights' : 'night'} on the way` : ''}.${rests > 60 ? ` The arrival time also includes ${dur(rests)} of rest breaks.` : ''}</p>
+      ${past ? '<p class="warn care">That departure time has already passed.</p>' : ''}
+      ${worstPt ? `<p class="warn ${worstPt.hz.level < 3 ? 'care' : ''}">Watch for ${worstPt.hz.label.toLowerCase()} around ${esc(worstPt.name.replace(/^Near /, ''))}, ${fmt(worstPt.utc, worstPt.tz, { weekday: 'long' })} at ${clock(worstPt.utc, worstPt.tz)}.</p>` : r.missing < r.n ? '<p>No rough weather in the forecast for the hours you’re driving.</p>' : ''}
+      ${r.missing ? `<p>${r.missing === r.n ? 'This trip is' : 'Part of this trip is'} outside the 16-day forecast. Check again closer to the day.</p>` : ''}${less ? `<p class="less"><button type="button" data-max="${less.h}">Drive up to ${less.h} hours a day</button> to save a night and arrive ${fmt(less.p.arrive, endTz, { weekday: 'long' })} at ${clock(less.p.arrive, endTz)}.</p>` : ''}${alertHtml(plan)}</section>${routesHtml(o)}
+      ${ch.length > 1 ? `<details class="leave" id="cmp"${wasOpen ? ' open' : ''}><summary>${best !== cur && !cur.r.missing && best.r.cost < cur.r.cost ? `Leaving ${fmt(best.leave, startTz, { weekday: 'long' })} at ${clock(best.leave, startTz)} looks better` : 'Compare departure times'}</summary><div class="opts">${ch.map(c => `<button type="button" data-leave="${c.leave}" aria-pressed="${!c.h}"><span>${fmt(c.leave, startTz, { weekday: 'short' })} ${clock(c.leave, startTz)}<small>Arrive ${fmt(c.p.arrive, endTz, { weekday: 'short' })} ${clock(c.p.arrive, endTz)}</small></span><span>${c.r.missing ? 'Forecast incomplete' : c.r.rough ? `${c.r.worst.label}<small>${c.r.rough} rough ${c.r.rough > 1 ? 'hours' : 'hour'}</small>` : c.r.worst.label || 'Clear going'}</span></button>`).join('')}</div></details>` : ''}
+      ${days}`;
+    drawMap(plan, pts, fit);
+  }
+
+  function drawMap(plan, pts, fit) {
+    if (!map) {
+      map = L.map('map', { scrollWheelZoom: false });
+      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(map);
+      layers = L.layerGroup().addTo(map);
+      Radar.add(map);
+    }
+    layers.clearLayers();
+    const css = l => { const e = document.createElement('i'); e.style.color = col(l); document.body.append(e); const c = getComputedStyle(e).color; e.remove(); return c; };
+    const C = [0, 1, 2, 3].map(css), seg = Math.max(60, trip.route.total / 1500), line = [];
+    for (let t = 0; t < trip.route.total + seg; t += seg) { const p = P.at(trip.route, t); line.push([p.lat, p.lon]); }
+    const bounds = L.latLngBounds(line);
+    trip.group.list.forEach((t, k) => {
+      if (t === trip) return;
+      const l = [], sg = Math.max(60, t.route.total / 800);
+      for (let u = 0; u < t.route.total + sg; u += sg) { const p = P.at(t.route, u); l.push([p.lat, p.lon]); }
+      bounds.extend(l);
+      L.polyline(l, { color: '#fff', weight: 9, interactive: false }).addTo(layers);
+      L.polyline(l, { color: '#5b6670', weight: 5 }).addTo(layers).on('click', () => pickRoute(k)).bindTooltip('Via ' + esc(t.name || 'route ' + (k + 1)) + '. Tap to use this route.', { sticky: true });
+    });
+    L.polyline(line, { color: '#fff', weight: 9 }).addTo(layers);
+    // Colour each stretch by the weather at the checkpoint nearest to it.
+    for (let i = 0; i < pts.length; i++) {
+      const a = i ? (pts[i - 1].t + pts[i].t) / 2 : 0, b = i < pts.length - 1 ? (pts[i].t + pts[i + 1].t) / 2 : trip.route.total, s = [];
+      for (let t = a; t < b; t += seg) { const p = P.at(trip.route, t); s.push([p.lat, p.lon]); }
+      const e = P.at(trip.route, b); s.push([e.lat, e.lon]);
+      L.polyline(s, { color: C[pts[i].hz.level], weight: 5 }).addTo(layers);
+    }
+    pts.forEach((p, k) => {
+      p.m = L.circleMarker([p.lat, p.lon], { radius: 6, color: '#fff', weight: 2, fillColor: C[p.hz.level], fillOpacity: 1 }).addTo(layers)
+        .bindPopup(`<b>${esc(p.name)}</b><br>${clock(p.utc, p.tz)}${p.w ? `, ${deg(p.w.temp)}, ${(CODES[p.w.code] || 'mixed').toLowerCase()}` : ''}`);
+    });
+    const pin = (lat, lon, txt, cls, title) => L.marker([lat, lon], { title, icon: L.divIcon({ className: 'pin ' + cls, html: txt, iconSize: [30, 30] }) }).addTo(layers);
+    trip.stops.forEach(s => pin(s.lat, s.lon, '•', '', s.name));
+    plan.days.forEach((d, i) => { if (d.night) { const p = P.at(trip.route, d.to); pin(p.lat, p.lon, i + 1, '', 'Night ' + (i + 1)); } });
+    pin(trip.to.lat, trip.to.lon, '★', 'end', trip.to.name);
+    drawMap.pts = pts; drawMap.plan = plan;
+    map.invalidateSize();
+    if (fit && !document.body.classList.contains('driving')) map.fitBounds(bounds, { padding: [30, 30] });
+  }
+
+  function pickRoute(k) {
+    trip = trip.group.list[k]; picks = {}; render();
+    if (!trip.alerts) loadAlerts(trip);
+  }
+
+  // ---------- events ----------
+  $('form').addEventListener('submit', e => { e.preventDefault(); loadTrip(); });
+  const nightUi = () => { $('nightOpts').hidden = !$('overnight').checked; $('longDay').hidden = !$('overnight').checked || +$('maxDrive').value <= 11; };
+  const change = () => { nightUi(); if (trip) { save(); render(); } };
+  // A very long day can't fit before an evening cut-off, so lift it. It can be set again.
+  $('maxDrive').addEventListener('change', () => { if (+$('maxDrive').value > 14) $('stopBy').value = ''; });
+  ['leave', 'overnight', ...FIELDS].forEach(i => $(i).addEventListener('change', () => { if (i !== 'units') picks = {}; change(); }));
+  $('out').addEventListener('change', e => { if (e.target.id === 'versus') { versus = trip.group.list[+e.target.value]; render(); return $('versus').focus({ preventScroll: true }); } if (e.target.dataset.own) return setNight(+e.target.dataset.n, e.target.dataset.own, e.target.value); if (e.target.dataset.night != null) { const n = +e.target.dataset.night; for (const k in picks) if (+k > n) delete picks[k]; picks[n] = e.target.value; render(); $('n' + n)?.focus(); } });
+  $('out').addEventListener('click', e => {
+    if (e.target.dataset.drive != null) {
+      const d = drawMap.plan.days[+e.target.dataset.drive];
+      return Nav.start({ map, planLayers: layers, targets: shaped(d), tripRoute: trip.route, getJSON, forecast, OSRM, icon, deg, clock, us, col, CODES, esc, tz: tzAt(d.to) });
+    }
+    if (e.target.id === 'copyTrip') {
+      const box = $('tripText'), b = e.target;
+      const manual = () => { box.hidden = false; box.focus(); box.select(); b.textContent = 'Select and copy the text below'; };
+      return navigator.clipboard ? navigator.clipboard.writeText(box.value).then(() => { b.textContent = 'Copied'; }, manual) : manual();
+    }
+    if (e.target.dataset.reset != null) { const n = +e.target.dataset.reset; delete nights[n]; for (const k in picks) if (+k >= n) delete picks[k]; save(); return render(); }
+    const rt = e.target.closest('[data-route]');
+    if (rt) { pickRoute(+rt.dataset.route); return $('out').querySelector(`[data-route="${rt.dataset.route}"]`)?.focus({ preventScroll: true }); }
+    if (e.target.dataset.max) { $('maxDrive').value = e.target.dataset.max; picks = {}; return change(); }
+    const b = e.target.closest('[data-leave]'), li = e.target.closest('li[data-k]');
+    if (b) { const p = P.parts(+b.dataset.leave, tzAt(0)); $('leave').value = `${p.year}-${pad(p.month)}-${pad(p.day)}T${pad(p.hour)}:${pad(p.minute)}`; picks = {}; change(); }
+    else if (li) { const p = drawMap.pts[+li.dataset.k]; map.setView([p.lat, p.lon], Math.max(map.getZoom(), 8)); p.m.openPopup(); }
+  });
+  $('example').onclick = () => { places = [{ name: 'Denver, Colorado', lat: 39.73915, lon: -104.9847, tz: 'America/Denver' }, { name: 'Chicago, Illinois', lat: 41.85003, lon: -87.65005, tz: 'America/Chicago' }]; drawPlaces(); loadTrip(); };
+
+  load(); drawPlaces(); nightUi();
+})();

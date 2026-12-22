@@ -1,0 +1,71 @@
+// Run with: node planner.test.js
+const assert = require('assert'), P = require('./planner.js'), H = 3600;
+// Straight road along 40°N, 20 h of driving, 1600 km.
+const n = 2001, c = Array.from({ length: n }, (_, i) => [-105 + 19 * i / (n - 1), 40]);
+const seg = v => Array(n - 1).fill(v / (n - 1));
+const route = P.buildRoute({ geometry: { coordinates: c }, duration: 20 * H, distance: 1.6e6, legs: [{ duration: 20 * H, annotation: { duration: seg(20 * H), distance: seg(1.6e6) } }] }, false);
+const tz = t => t < 5 * H ? 'America/Denver' : 'America/Chicago';
+const utc = s => Date.parse(s) / 1000, loc = (u, z) => { const p = P.parts(u, z); return p.hour + p.minute / 60; };
+const o = { leave: utc('2026-12-23T15:00:00Z'), overnight: true, maxDrive: 8, stopBy: '20:00', resume: '08:00', breakMin: 15 };
+
+assert.equal(Math.round(P.at(route, 10 * H).km), 800);
+for (const w of [0, 1, 1.9, 2, 2.1, 5, 9.7]) assert(Math.abs(P.driveIn(P.wall(w * H, 900), 900) - w * H) < 1);
+let p = P.plan(route, o, tz, []);
+assert.deepEqual(p.days.map(d => Math.round((d.to - d.from) / H * 10) / 10), [8, 8, 4]);
+assert.equal(loc(p.days[0].arrive, 'America/Chicago'), 17.75);            // 9:00 CST + 8 h + 3 breaks
+assert.equal(loc(p.days[1].leave, 'America/Chicago'), 8);
+// Clock limit wins over the driving limit, read in the arrival zone.
+p = P.plan(route, { ...o, stopBy: '15:00', breakMin: 0 }, tz, []);
+assert.equal(loc(p.days[0].arrive, 'America/Chicago'), 15);
+// Towns: stays within the limit and a pick overrides it.
+const towns = [{ name: 'Big', region: 'NE', lat: 40, lon: -105 + 19 * 7.6 / 20, pop: 50000 }, { name: 'Small', region: 'NE', lat: 40, lon: -105 + 19 * 6.5 / 20, pop: 2000 }];
+const along = P.townsAlong(route, towns);
+p = P.plan(route, o, tz, along); assert.equal(p.days[0].night.town.name, 'Big'); assert(p.days[0].to <= 8 * H);
+const small = along.find(w => w.name === 'Small');
+p = P.plan(route, o, tz, along, { 0: small.id }); assert.equal(p.days[0].night.town.name, 'Small');
+// Driving through: one day, a checkpoint every hour.
+p = P.plan(route, { ...o, overnight: false, breakMin: 0 }, tz, []);
+assert.equal(p.days.length, 1); assert.equal(p.days[0].points.length, 21);
+// Late departure and daylight saving change.
+p = P.plan(route, { ...o, leave: utc('2026-12-24T04:00:00Z') }, tz, []); assert(p.days.length >= 3);
+assert.equal(P.localToUtc(2027, 3, 14, 8, 0, 'America/Chicago'), utc('2027-03-14T13:00:00Z'));
+assert.equal(P.hazard({ code: 66, temp: -1, precip: 1, snow: 0, gust: 10, vis: 9000 }).level, 3);
+assert.equal(P.hazard({ code: 0, temp: 20, precip: 0, snow: 0, gust: 10, vis: 9000 }).level, 0);
+// GPS matching and turn list.
+let m = P.match(route, 40.0005, -95.5); assert(Math.abs(m.km - 800) < 1 && m.off < 0.06 && Math.abs(m.bearing - 90) < 1);
+assert(P.match(route, 40.1, -95.5, m.i).off > 10);
+const turns = P.maneuvers({ legs: [{ steps: [
+  { distance: 1000, name: 'A St', maneuver: { type: 'depart' } }, { distance: 2000, name: 'B St', maneuver: { type: 'turn', modifier: 'left' } },
+  { distance: 9000, name: '', ref: 'I 80', exits: '12', destinations: 'I 80 East: Omaha, Lincoln', maneuver: { type: 'off ramp', modifier: 'slight right' } }, { distance: 0, name: '', maneuver: { type: 'arrive' } }] }] });
+assert.deepEqual(turns.map(x => [x.km, x.text]), [[1, 'Turn left onto B St'], [3, 'Take exit 12 toward Omaha'], [12, 'Arrive at your destination']]);
+// Other routes.
+const bent = P.buildRoute({ geometry: { coordinates: c.map(([x, y], i) => [x, y - 2 * Math.sin(Math.PI * i / (n - 1))]) }, duration: 22 * H, distance: 1.7e6, legs: [] });
+assert(P.overlap(route, route) === 1 && P.overlap(bent, route) < .1);
+assert(P.shapePoints(bent, route, 0, bent.total).length > 10); assert.equal(P.shapePoints(route, route, 0, route.total).length, 0);
+const far = P.altCities(route, { lat: 40, lon: -105 }, { lat: 40, lon: -86 }, [{ name: 'South', lat: 38, lon: -95, pop: 5e5 }, { name: 'OnRoad', lat: 40.05, lon: -95, pop: 9e5 }, { name: 'TooFar', lat: 30, lon: -95, pop: 9e6 }]);
+assert.deepEqual(far.map(w => w.name), ['South']);
+const raw = P.parseTowns(['Saint Louis|MO|38.63|-90.2|300000', 'St. Louis|MI|43.4|-84.6|7000', 'Springfield|MO|37.2|-93.3|169000', 'Springfield|IL|39.8|-89.6|114000', 'Toronto|ca|43.7|-79.4|2600000', 'Kansas City|MO|39.1|-94.6|500000'].join('\n'));
+const f = q => P.findTowns(q, raw).map(w => w.name);
+assert.deepEqual(f('St. Louis, MO'), ['Saint Louis, Missouri']); assert.equal(f('st louis')[0], 'Saint Louis, Missouri');
+assert.deepEqual(f('springfield il'), ['Springfield, Illinois']); assert.equal(f('Springfield')[0], 'Springfield, Missouri');
+assert.equal(f('Kansas City')[0], 'Kansas City, Missouri'); assert.deepEqual(f('Toronto, CA'), []); assert.equal(raw[4].region, 'Canada');
+p = P.plan(route, { ...o, maxDrive: 24, stopBy: '' }, tz, []); assert.equal(p.days.length, 1);
+p = P.plan(route, { ...o, maxDrive: 15, stopBy: '' }, tz, []); assert.deepEqual(p.days.map(d => Math.round((d.to - d.from) / H)), [15, 5]);
+// Each night can have its own times.
+p = P.plan(route, { ...o, nights: { 0: { maxDrive: 5, resume: '06:00' }, 1: { stopBy: '12:00' } } }, tz, []);
+assert.equal(Math.round((p.days[0].to - p.days[0].from) / H), 5); assert.equal(loc(p.days[1].leave, 'America/Chicago'), 6);
+assert.equal(loc(p.days[1].arrive, 'America/Chicago'), 12); assert.equal(loc(p.days[2].leave, 'America/Chicago'), 8);
+assert.equal(Math.round((p.days[2].to - p.days[2].from) / H), 8);
+// Late arrival with an early start chosen for that night leaves the same morning.
+p = P.plan(route, { ...o, maxDrive: 14, stopBy: '', nights: { 0: { resume: '05:00' } } }, tz, []); assert((p.days[1].leave - p.days[0].arrive) / H < 6);
+// Highway speeds are corrected, town streets are not, and leg ends add up.
+const leg = (m, s) => ({ duration: s + 10, annotation: { duration: [s], distance: [m] } });
+const mix = P.buildRoute({ geometry: { coordinates: [[-100, 40], [-99, 40], [-98.99, 40]] }, duration: 3600 + 120 + 20, distance: 96600 + 1000, legs: [leg(96600, 3600), leg(1000, 120)] });
+assert(Math.abs(mix.ends[0] - (3600 / 1.19 + 10)) < 1); assert(Math.abs(mix.total - mix.ends[0] - 130) < 1); assert.equal(mix.ends[1], mix.total);
+// Rough stretches are grouped, and extremes found.
+const N = 72, T0 = o.leave - 6 * H, col = fn => Array.from({ length: N }, (_, i) => fn(i));
+const ser = [{ t: 0, tz: 'America/Denver', time: col(i => T0 + i * H), temp: col(i => i === 9 ? -12 : 2), feels: col(() => 0), pop: col(() => 0), precip: col(() => 0), snow: col(() => 0),
+  code: col(i => i >= 8 && i <= 10 ? 73 : 3), wind: col(() => 10), gust: col(i => i === 12 ? 70 : 20), vis: col(() => 9000), day: col(i => i < 11 ? 1 : 0) }];
+const fx = P.facts(P.plan(route, { ...o, overnight: false, breakMin: 0 }, tz, []), ser);
+assert.deepEqual(fx.runs.map(r => [r.label, r.n]), [['Snow', 3], ['Strong gusts', 1]]); assert.equal(fx.low.v, -12); assert.equal(fx.winter, 3); assert.equal(fx.dark, 15);
+console.log('All planner tests passed');
