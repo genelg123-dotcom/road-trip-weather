@@ -235,6 +235,19 @@
   const stateName = h => (STATES.find(([c, n]) => c.toLowerCase() === h) || ['', ''])[1].toLowerCase();
   const PROVINCES = 'AB Alberta,BC British Columbia,MB Manitoba,NB New Brunswick,NL Newfoundland and Labrador,NL Newfoundland,NS Nova Scotia,NT Northwest Territories,NU Nunavut,ON Ontario,PE Prince Edward Island,PEI Prince Edward Island,QC Quebec,PQ Quebec,SK Saskatchewan,YT Yukon'
     .split(',').map(s => { const i = s.indexOf(' '); return [s.slice(0, i), s.slice(i + 1)]; });
+  // Is the point inside a GeoJSON Polygon or MultiPolygon?
+  function inside(geo, lat, lon) {
+    const ring = r => { let c = false; for (let i = 0, j = r.length - 1; i < r.length; j = i++) { const [x, y] = r[i], [u, v] = r[j]; if (y > lat !== v > lat && lon < (u - x) * (lat - y) / (v - y) + x) c = !c; } return c; };
+    const list = !geo ? [] : geo.type === 'Polygon' ? [geo.coordinates] : geo.type === 'MultiPolygon' ? geo.coordinates : [];
+    return list.some(([outer, ...holes]) => ring(outer) && !holes.some(ring));
+  }
+  // Environment Canada alerts covering a point, in the same shape as the US ones. Their feed still lists ended alerts.
+  function canadaAlerts(features, lat, lon) {
+    return features.filter(f => f.properties.status_en !== 'ended' && inside(f.geometry, lat, lon)).map(({ properties: a }) => {
+      const name = (a.alert_name_en || 'weather alert').replace(/\b[a-z]/g, c => c.toUpperCase());
+      return { event: name + (a.risk_colour_en ? ` (${a.risk_colour_en} level)` : ''), onset: a.validity_datetime || a.publication_datetime, ends: a.event_end_datetime || a.expiration_datetime, description: a.alert_text_en || '', canada: true };
+    });
+  }
   // Splits "Centreville New Brunswick", "Centreville, NB" or "Centreville, New Brunswick, Canada" into
   // the town, its state or province in plain full form, and its country code. Anything else comes back as hint.
   function splitPlace(q) {
@@ -427,6 +440,6 @@
     return f;
   }
 
-  root.Planner = { parseRoads, pickRoad, onRoad, slotIn, facts, parts, localToUtc, nextClock, km, buildRoute, match, maneuvers, altCities, overlap, shapePoints, routeName, at, samples, parseTowns, splitPlace, plain, findTowns, stateName, rank, townsAlong, nameAt, wall, driveIn, plan, hazard, weatherAt, rate };
+  root.Planner = { parseRoads, pickRoad, onRoad, slotIn, facts, parts, localToUtc, nextClock, km, buildRoute, match, maneuvers, altCities, overlap, shapePoints, routeName, at, samples, parseTowns, inside, canadaAlerts, splitPlace, plain, findTowns, stateName, rank, townsAlong, nameAt, wall, driveIn, plan, hazard, weatherAt, rate };
   if (typeof module !== 'undefined') module.exports = root.Planner;
 })(typeof window !== 'undefined' ? window : globalThis);

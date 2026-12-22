@@ -393,20 +393,28 @@
       <p class="soft">Opens a Claude chat with both routes filled in. Nothing is sent until you tap it.</p><textarea id="tripText" readonly hidden aria-label="Route comparison">${esc(text)}</textarea></section>`;
   }
 
-  // Official US alerts for points along the road. Loads after the plan is on screen.
+  // Official US and Canadian alerts for points along the road. Loads after the plan is on screen.
   async function loadAlerts(mine, max = 30) {
     const step = Math.max(1, Math.ceil(mine.series.length / max)), pts = mine.series.filter((_, i) => i % step === 0 || i === mine.series.length - 1);
-    let failed = 0;
+    let failed = 0, failedCa = 0;
     const got = await Promise.all(pts.map(async s => {
-      const p = P.at(mine.route, s.t);
+      const p = P.at(mine.route, s.t), n = P.nameAt(p.lat, p.lon, TOWNS), list = [];
+      let canada = !!n && n.region === 'Canada';
       try {
         const r = await fetch(`https://api.weather.gov/alerts/active?point=${+p.lat.toFixed(4)},${+p.lon.toFixed(4)}`);
-        if (!r.ok) { if (r.status >= 500 || r.status === 429) failed++; return { t: s.t, list: [] }; } // 4xx: outside the US
-        return { t: s.t, list: (await r.json()).features.map(f => f.properties) };
-      } catch { failed++; return { t: s.t, list: [] }; }
+        if (r.ok) list.push(...(await r.json()).features.map(f => f.properties));
+        else if (r.status >= 500 || r.status === 429) failed += !canada;
+        else canada = canada || p.lat > 41.6; // 4xx: outside the US
+      } catch { failed += !canada; }
+      if (canada) try {
+        const d = .01, r = await fetch(`https://api.weather.gc.ca/collections/weather-alerts/items?f=json&limit=100&bbox=${[p.lon - d, p.lat - d, p.lon + d, p.lat + d].map(v => v.toFixed(4))}`);
+        if (!r.ok) throw 0;
+        list.push(...P.canadaAlerts((await r.json()).features, p.lat, p.lon));
+      } catch { failedCa++; }
+      return { t: s.t, list };
     }));
     if (!trip || trip.group !== mine.group) return;
-    mine.alerts = got; mine.alertsFailed = failed; render();
+    mine.alerts = got; mine.alertsFailed = failed; mine.alertsFailedCa = failedCa; render();
   }
   function alertsFor(plan, tr = trip) {
     const out = new Map();
@@ -415,19 +423,20 @@
       for (const a of tr.alerts) if (Math.abs(a.t - c.t) < Math.abs(near.t - c.t)) near = a;
       for (const a of near.list) {
         const from = Date.parse(a.onset || a.effective) / 1000, to = Date.parse(a.ends || a.expires) / 1000;
-        if (c.utc + H < from || c.utc > to || out.has(a.event)) continue;
-        out.set(a.event, { ...a, c, to });
+        if (c.utc + H < from || c.utc > to || out.has(a.event + !!a.canada)) continue;
+        out.set(a.event + !!a.canada, { ...a, c, to });
       }
     }
     return [...out.values()];
   }
   function alertHtml(plan) {
     if (!trip.alerts) return '';
-    const list = alertsFor(plan), fail = trip.alertsFailed ? '<p>Some National Weather Service alerts couldn’t be loaded. Check weather.gov before you leave.</p>' : '';
+    const list = alertsFor(plan), fail = (trip.alertsFailed ? '<p>Some National Weather Service alerts couldn’t be loaded. Check weather.gov before you leave.</p>' : '')
+      + (trip.alertsFailedCa ? '<p>Some Environment Canada alerts couldn’t be loaded. Check weather.gc.ca before you leave.</p>' : '');
     if (!list.length) return fail;
     return `<div class="alerts"><h3>Weather alerts on your route</h3>${list.map(a => {
       const p = P.at(trip.route, a.c.t), n = P.nameAt(p.lat, p.lon, TOWNS), tz = tzAt(a.c.t);
-      return `<details><summary><b>${esc(a.event)}</b> ${n ? 'near ' + esc(n.name + ', ' + n.region) : ''}, in effect when you pass ${fmt(a.c.utc, tz, { weekday: 'long' })} at ${clock(a.c.utc, tz)}</summary><p>${esc(a.description || a.headline || '')}</p>${a.instruction ? `<p>${esc(a.instruction)}</p>` : ''}</details>`;
+      return `<details><summary><b>${esc(a.event)}</b> ${n ? 'near ' + esc(n.name + ', ' + n.region) : ''}, in effect when you pass ${fmt(a.c.utc, tz, { weekday: 'long' })} at ${clock(a.c.utc, tz)}</summary><p>${esc(a.description || a.headline || '')}</p>${a.instruction ? `<p>${esc(a.instruction)}</p>` : ''}${a.canada ? '<p>From Environment Canada.</p>' : ''}</details>`;
     }).join('')}</div>${fail}`;
   }
 

@@ -100,4 +100,10 @@ assert.equal(late(13), 5); assert.equal(late(16, { nights: { 0: { resume: '08:00
 for (const [q, city, region, cc] of [['Centreville New Brunswick', 'Centreville', 'new brunswick', 'CA'], ['Centreville, NB', 'Centreville', 'new brunswick', 'CA'], ['Centreville N.B.', 'Centreville', 'new brunswick', 'CA'], ['Centreville, New Brunswick, Canada', 'Centreville', 'new brunswick', 'CA'], ['Quebec City, Québec', 'Quebec City', 'quebec', 'CA'], ['Toronto Canada', 'Toronto', '', 'CA'], ['Bridgewater', 'Bridgewater', '', ''], ['Kansas City', 'Kansas City', '', ''], ['Ontario, CA', 'Ontario', 'california', 'US'], ['Tiny Place Iowa', 'Tiny Place', 'iowa', 'US'], ['Ontario', 'Ontario', '', ''], ['04736', '04736', '', '']]) {
   const r = P.splitPlace(q); assert.deepEqual([r.city, r.region, r.cc], [city, region, cc], q);
 }
+// Canadian alerts: only live ones whose area covers the point.
+const area = { type: 'Polygon', coordinates: [[[-68, 46], [-67, 46], [-67, 47], [-68, 47], [-68, 46]], [[-67.3, 46.1], [-67.2, 46.1], [-67.2, 46.2], [-67.3, 46.2], [-67.3, 46.1]]] };
+const ca = (status_en, x = {}) => ({ geometry: area, properties: { status_en, alert_name_en: 'winter storm warning', risk_colour_en: 'orange', validity_datetime: '2026-12-22T19:00:00Z', event_end_datetime: '2026-12-23T07:00:00Z', ...x } });
+assert.deepEqual(P.canadaAlerts([ca('ended'), ca('issued')], 46.43, -67.71).map(a => a.event), ['Winter Storm Warning (orange level)']);
+assert.equal(P.canadaAlerts([ca('issued')], 45.9, -67.71).length, 0); assert.equal(P.canadaAlerts([ca('issued')], 46.15, -67.25).length, 0);
+assert.equal(P.canadaAlerts([ca('issued', { event_end_datetime: null, expiration_datetime: 'x', risk_colour_en: null })], 46.43, -67.71)[0].ends, 'x');
 console.log('All planner tests passed');

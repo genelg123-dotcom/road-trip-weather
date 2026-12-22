@@ -17,6 +17,6 @@ To run it locally: `python3 -m http.server`, then open http://localhost:8000
 
 ## Data
 
-Weather from Open-Meteo, alerts from the US National Weather Service, routes from OSRM, radar from the Iowa Environmental Mesonet, maps © OpenStreetMap contributors, towns from GeoNames (CC BY 4.0), highways from Natural Earth (public domain). The free services are for light, personal use.
+Weather from Open-Meteo, alerts from the US National Weather Service and Environment and Climate Change Canada, routes from OSRM, radar from the Iowa Environmental Mesonet, maps © OpenStreetMap contributors, towns from GeoNames (CC BY 4.0), highways from Natural Earth (public domain). The free services are for light, personal use.
 
 Drive times are estimates and don't include traffic or closures.
