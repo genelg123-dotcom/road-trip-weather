@@ -96,4 +96,8 @@ assert.equal(loc(p.days[1].leave, 'America/Chicago'), 8); assert.equal(P.parts(p
 // A start time picked for that night is used however short the rest; the usual one needs 4 hours.
 const late = (h, x) => { const q = P.plan(route, { ...o, leave: utc('2026-12-23T06:00:00Z') + h * H, maxDrive: 12.5, stopBy: '', ...x }, () => 'America/Chicago', []).days[0]; return Math.round((q.night.resume - q.arrive) / 360) / 10; };
 assert.equal(late(13), 5); assert.equal(late(16, { nights: { 0: { resume: '08:00' } } }), 2); assert.equal(late(16, { nights: { 0: { resume: '06:30' } } }), .5);
+// Towns with a state or province, with or without the comma.
+for (const [q, city, region, cc] of [['Centreville New Brunswick', 'Centreville', 'new brunswick', 'CA'], ['Centreville, NB', 'Centreville', 'new brunswick', 'CA'], ['Centreville N.B.', 'Centreville', 'new brunswick', 'CA'], ['Centreville, New Brunswick, Canada', 'Centreville', 'new brunswick', 'CA'], ['Quebec City, Québec', 'Quebec City', 'quebec', 'CA'], ['Toronto Canada', 'Toronto', '', 'CA'], ['Bridgewater', 'Bridgewater', '', ''], ['Kansas City', 'Kansas City', '', ''], ['Ontario, CA', 'Ontario', 'california', 'US'], ['Tiny Place Iowa', 'Tiny Place', 'iowa', 'US'], ['Ontario', 'Ontario', '', ''], ['04736', '04736', '', '']]) {
+  const r = P.splitPlace(q); assert.deepEqual([r.city, r.region, r.cc], [city, region, cc], q);
+}
 console.log('All planner tests passed');

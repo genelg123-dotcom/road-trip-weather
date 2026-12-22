@@ -46,26 +46,45 @@
         ${i && !last ? `<button type="button" class="x" data-x="${i}" aria-label="Remove stop ${i}">✕</button>` : ''}<ul class="sug" id="s${i}" role="listbox" hidden></ul></div>`;
     }).join('');
   }
+  // Phone connections drop, sometimes halfway through an answer, so one failure gets a second try.
   async function getJSON(url, what) {
-    let r;
-    try { r = await fetch(url); } catch { throw new Error(`Couldn’t reach the ${what} service. Check your connection and try again.`); }
-    const j = await r.json().catch(() => null);
+    let r, j, lost;
+    for (let go = 0; go < 2; go++) {
+      if (go) await new Promise(ok => setTimeout(ok, 1200));
+      lost = false; j = null;
+      try { r = await fetch(url); } catch { lost = true; continue; }
+      try { j = await r.json(); } catch { lost = r.ok; }
+      if (r.ok && !j) lost = true;
+      if (!lost && r.status < 500) break;
+    }
+    if (lost) throw new Error(`The connection to the ${what} service dropped. Check your signal and try again.`);
     const daily = r.status === 429 && /daily/i.test((j && j.reason) || '');
     if (!r.ok) throw Object.assign(new Error(daily ? `The free ${what} service has reached its daily limit for your internet connection. Try again tomorrow, or switch between Wi-Fi and cell data.` : r.status === 429 ? `The ${what} service is busy. Wait a minute and try again.` : `The ${what} service couldn’t answer (${(j && (j.reason || j.message)) || r.status}).`), { data: j, status: r.status, daily });
     return j;
   }
   // Bundled US towns first ("St. Louis, MO"), then the online search for ZIP codes, landmarks and other countries.
   async function search(q) {
-    const local = P.findTowns(q, TOWNS), [city, ...rest] = q.split(',').map(s => s.trim()), hint = rest.join(' ').toLowerCase();
+    const local = P.findTowns(q, TOWNS), { city, region, cc, hint } = P.splitPlace(q), exact = region || cc || hint;
+    const ask = async (name, land) => ((await getJSON(`${GEO}?count=${land || exact ? 100 : 30}&language=en&format=json&name=${encodeURIComponent(name)}${land ? '&countryCode=' + land : ''}`, 'place search')).results || [])
+      .map(r => ({ base: r.name, a2: r.admin2, name: [r.name, r.admin1, r.country_code === 'US' ? '' : r.country].filter(Boolean).join(', '), lat: r.latitude, lon: r.longitude, us: r.country_code === 'US', pop: r.population || 0, town: /^PPL/.test(r.feature_code || ''), a1: P.plain(r.admin1 || ''), c: P.plain(r.country || ''), cc: (r.country_code || '').toLowerCase() }));
+    // Never fall back to a place that contradicts the state, province or country typed.
+    const fits = r => (!region || r.a1.startsWith(region)) && (!cc || r.cc === cc.toLowerCase()) && (region || !hint || r.a1.startsWith(hint) || r.c.startsWith(hint) || r.cc === hint);
     let list = [];
-    if (!local.length || !hint) {
+    if (!local.length || !exact) {
       try {
-        const j = await getJSON(`${GEO}?count=${hint ? 100 : 30}&language=en&format=json&name=${encodeURIComponent(city)}`, 'place search');
-        list = (j.results || []).map(r => ({ name: [r.name, r.admin1, r.country_code === 'US' ? '' : r.country].filter(Boolean).join(', '), lat: r.latitude, lon: r.longitude, us: r.country_code === 'US', town: /^PPL/.test(r.feature_code || ''), a1: (r.admin1 || '').toLowerCase(), c: (r.country || '').toLowerCase(), cc: (r.country_code || '').toLowerCase() }));
+        list = (await ask(city, cc)).filter(fits);
+        const other = /centre/i.test(city) ? city.replace(/centre/i, 'Center') : city.replace(/center/i, 'Centre');
+        if (!list.length && other !== city) list = (await ask(other, cc)).filter(fits);
+        if (!list.length && !local.length && city !== q.trim()) list = q.includes(',') ? [] : await ask(q.trim(), '');
+        if (!list.length && !local.length && hint.length === 2) list = (await ask(city, hint.toUpperCase())).filter(fits);
       } catch (e) { if (!local.length) throw e; }
-      // Never fall back to a place that contradicts what was typed after the comma.
-      if (hint) list = list.filter(r => r.a1.startsWith(hint) || r.c.startsWith(hint) || r.cc === hint || (r.us && P.stateName(hint) === r.a1));
       list.sort((a, b) => b.us - a.us || b.town - a.town);
+      // Plain "Toronto" means the Canadian city, not Toronto, Ohio.
+      const big = !exact && list.filter(r => r.cc === 'ca' && r.town && r.pop > 100000 && P.plain(r.base) === P.plain(city)).sort((a, b) => b.pop - a.pop)[0];
+      if (big && !(TOWNS.some(w => w.us && P.plain(w.name) === P.plain(city) && w.pop * 3 > big.pop))) local.unshift({ name: big.name, lat: big.lat, lon: big.lon });
+      // Tell apart places that share a name within one state or province.
+      const same = {}; for (const r of list) same[r.name] = (same[r.name] || 0) + 1;
+      for (const r of list) if (same[r.name] > 1 && r.a2) r.name = r.name.replace(r.base, r.base + ' (' + r.a2 + ')');
     }
     const out = [...local];
     for (const r of list) if (!out.some(o => P.km(o.lat, o.lon, r.lat, r.lon) < 8)) out.push({ name: r.name, lat: r.lat, lon: r.lon });

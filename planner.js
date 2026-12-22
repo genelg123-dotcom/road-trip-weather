@@ -233,6 +233,22 @@
     .split(',').map(s => [s.slice(0, 2), s.slice(3)]);
   const plain = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\./g, '').replace(/\bst\b/g, 'saint').replace(/\bft\b/g, 'fort').replace(/\bmt\b/g, 'mount').replace(/[^a-z0-9]+/g, ' ').trim();
   const stateName = h => (STATES.find(([c, n]) => c.toLowerCase() === h) || ['', ''])[1].toLowerCase();
+  const PROVINCES = 'AB Alberta,BC British Columbia,MB Manitoba,NB New Brunswick,NL Newfoundland and Labrador,NL Newfoundland,NS Nova Scotia,NT Northwest Territories,NU Nunavut,ON Ontario,PE Prince Edward Island,PEI Prince Edward Island,QC Quebec,PQ Quebec,SK Saskatchewan,YT Yukon'
+    .split(',').map(s => { const i = s.indexOf(' '); return [s.slice(0, i), s.slice(i + 1)]; });
+  // Splits "Centreville New Brunswick", "Centreville, NB" or "Centreville, New Brunswick, Canada" into
+  // the town, its state or province in plain full form, and its country code. Anything else comes back as hint.
+  function splitPlace(q) {
+    const [first, ...rest] = q.split(',').map(s => s.trim()); let city = first, hint = plain(rest.join(' ')), cc = '';
+    const land = [['canada', 'CA'], ['mexico', 'MX'], ['united states', 'US'], ['usa', 'US']], all = [...PROVINCES.map(p => [...p, 'CA']), ...STATES.map(p => [...p, 'US'])];
+    const cut = (s, end) => { const w = s.split(/\s+/), k = end.split(' ').length; return w.length > k && plain(w.slice(-k).join(' ')) === end ? w.slice(0, -k).join(' ') : null; };
+    for (const [n, c] of land) {
+      if (rest.length ? hint === n || hint.endsWith(' ' + n) : cut(city, n)) { cc = c; if (rest.length) hint = hint.slice(0, -n.length).trim(); else city = cut(city, n); break; }
+    }
+    const known = ([c, n, k]) => !cc || cc === k;
+    if (hint) { const r = all.find(x => known(x) && (x[0].toLowerCase() === hint || plain(x[1]) === hint)) || (hint.length > 2 && all.find(x => known(x) && plain(x[1]).startsWith(hint))); return r ? { city, region: plain(r[1]), cc: r[2], hint } : { city, region: '', cc, hint }; }
+    if (!rest.length) for (const x of all) for (const e of [plain(x[1]), x[0].toLowerCase()]) { const c = known(x) && cut(city, e); if (c) return { city: c, region: plain(x[1]), cc: x[2], hint: '' }; }
+    return { city, region: '', cc, hint: '' };
+  }
   // US towns matching "st louis, mo", "Springfield Missouri" or "saint lo", biggest first.
   function findTowns(q, towns) {
     let [city, hint = ''] = q.split(',').map(plain), states = null;
@@ -411,6 +427,6 @@
     return f;
   }
 
-  root.Planner = { parseRoads, pickRoad, onRoad, slotIn, facts, parts, localToUtc, nextClock, km, buildRoute, match, maneuvers, altCities, overlap, shapePoints, routeName, at, samples, parseTowns, findTowns, stateName, rank, townsAlong, nameAt, wall, driveIn, plan, hazard, weatherAt, rate };
+  root.Planner = { parseRoads, pickRoad, onRoad, slotIn, facts, parts, localToUtc, nextClock, km, buildRoute, match, maneuvers, altCities, overlap, shapePoints, routeName, at, samples, parseTowns, splitPlace, plain, findTowns, stateName, rank, townsAlong, nameAt, wall, driveIn, plan, hazard, weatherAt, rate };
   if (typeof module !== 'undefined') module.exports = root.Planner;
 })(typeof window !== 'undefined' ? window : globalThis);

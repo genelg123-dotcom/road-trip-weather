@@ -91,6 +91,6 @@ body.picking .leaflet-top{top:var(--pickTop,0px)}body.picking .leaflet-bottom{bo
 #pickSum{font-size:17px;font-weight:700}#pick .ctl{grid-template-columns:.7fr .8fr 1.4fr}#pickUse{background:#c8202f;border-color:#c8202f}#pick button:disabled{opacity:.5}
 .tap{background:#c8202f;color:#fff;border:2px solid #fff;border-radius:8px;display:grid;place-items:center;font:700 14px Overpass,Arial;white-space:nowrap;box-shadow:0 1px 5px #0007}
 /* Safari sizes date and time boxes itself and can push them off the screen. */
-input[type=datetime-local],input[type=time]{-webkit-appearance:none;appearance:none;display:block;max-width:100%;text-align:left}input::-webkit-date-and-time-value{text-align:left}
+input[type=datetime-local],input[type=time]{-webkit-appearance:none;appearance:none;display:flex;align-items:center;height:46px;max-width:100%;text-align:left}input::-webkit-date-and-time-value{text-align:left}
 #trouble{background:#c8202f;color:#fff;padding:14px max(16px,4vw);font-weight:600}
 @media(max-width:600px){label:has(#leave),.row label:first-child:has(input[type=datetime-local]){grid-column:1/-1}}
