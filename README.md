@@ -10,6 +10,7 @@ It's a plain web page with no build step and no accounts or keys. Trips are save
 - `app.js`: the form, plan and map
 - `nav.js`: driving mode
 - Gas and meal stops are worked out by `roadStops` in `planner.js`; prices and hours open in Google Maps
+- `roads511.js`: official road condition sites; the road color estimate is `surface` in `planner.js`
 - `radar.js`: radar layer
 - `pick.js`: choosing highways on the map
 - `vendor/`: map library, font, town list and highway list, with their licenses

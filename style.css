@@ -1,8 +1,8 @@
 @font-face{font-family:Overpass;src:url(vendor/overpass.woff2) format("woff2");font-weight:100 900;font-display:swap}
 :root{color-scheme:light dark;--blue:#00427a;--deep:#002f59;--bg:#fff;--ink:#14202b;--soft:#52606d;--line:#d5dce2;--panel:#edf2f6;--link:#00559c;
---l0:#2f7fbd;--l1:#7a8794;--l2:#b45f00;--l3:#c8202f;-webkit-text-size-adjust:100%;text-size-adjust:100%}
+--r0:#23804d;--r1:#2f7fbd;--r2:#8a4fd0;--r3:#c8202f;--l0:#2f7fbd;--l1:#7a8794;--l2:#b45f00;--l3:#c8202f;-webkit-text-size-adjust:100%;text-size-adjust:100%}
 /* Plain media query rather than light-dark(), which iPhones before iOS 17.5 do not know. */
-@media(prefers-color-scheme:dark){:root{--bg:#0c151d;--ink:#edf2f6;--soft:#a5b3bf;--line:#2b3a47;--panel:#172431;--link:#8cc4f5;--l0:#5aa7e0;--l1:#93a2b0;--l2:#f0a04b;--l3:#ff7480}}
+@media(prefers-color-scheme:dark){:root{--bg:#0c151d;--ink:#edf2f6;--soft:#a5b3bf;--line:#2b3a47;--panel:#172431;--link:#8cc4f5;--r0:#4fb57d;--r1:#5aa7e0;--r2:#b98cf0;--r3:#ff7480;--l0:#5aa7e0;--l1:#93a2b0;--l2:#f0a04b;--l3:#ff7480}}
 *{box-sizing:border-box;min-width:0}
 [hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.45 Overpass,"Helvetica Neue",Arial,sans-serif;overflow-x:clip}
@@ -100,3 +100,5 @@ input[type=datetime-local],input[type=time]{-webkit-appearance:none;appearance:n
 .pin.halt{border-radius:7px;background:#fff;color:#14202b;border-color:#14202b;font-size:13px}
 #halt:empty{display:none}#halt{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 12px}#halt p{margin:0;flex:1 1 150px}#halt b{display:block;font-size:17px;line-height:1.2}#halt span{font-size:15px}#halt>div{display:flex;gap:8px}#halt a{background:#fff;color:#00427a;font-weight:700;text-decoration:none;border-radius:8px;min-height:44px;padding:0 14px;display:inline-flex;align-items:center}
 .fit{margin:8px 0 0;font-size:15px}
+.tint{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin-bottom:18px;font-size:15px}.tint div{display:flex;border:2px solid var(--blue);border-radius:8px;overflow:hidden}.tint button{border:0;border-radius:0;min-height:44px;font-size:16px;padding:4px 14px}.tint button[aria-pressed=true]{background:var(--blue);color:#fff}.tint span{display:inline-flex;align-items:center;gap:5px}.tint i,.roads i{width:14px;height:14px;border-radius:4px;flex:none}
+.roads{margin:24px 0}.roads h3{font-size:22px;font-weight:800}.roads ul{list-style:none;margin:6px 0;padding:0}.roads li{display:flex;gap:10px;padding:8px 0}.roads li i{margin-top:5px}.roads p{margin:8px 0}.where .sf{font-weight:700}

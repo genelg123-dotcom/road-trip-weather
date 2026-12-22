@@ -118,4 +118,16 @@ assert.equal(P.canadaAlerts([ca('issued', { event_end_datetime: null, expiration
   const m = go({ meals: { lunch: '12:00', dinner: '18:00' } }); assert(m.length >= 1);
   for (const s of m) { const q = P.parts(s.utc, s.tz), h = q.hour + q.minute / 60; assert(s.end || Math.abs(h - (s.meals[0] === 'lunch' ? 12 : 18)) <= .76, h); }
 }
+// Pavement estimate from the day before: rain then a hard freeze is ice, and it stays icy after the rain stops.
+{
+  const mk = f => [{ t: 0, time: Array.from({ length: 48 }, (_, i) => i * H), ...Object.fromEntries(['temp', 'precip', 'snow', 'code', 'day'].map(k => [k, Array.from({ length: 48 }, (_, i) => (f(i)[k] ?? 0))])) }], at = (f, h) => P.surface(mk(f), 0, h * H);
+  assert.equal(at(() => ({ temp: 10 }), 30).label, 'Dry');
+  assert.equal(at(i => ({ temp: 8, precip: i > 27 ? 1 : 0 }), 30).label, 'Wet');
+  assert.equal(at(i => ({ temp: 8, precip: i === 10 ? 2 : 0 }), 30).label, 'Dry');
+  assert.equal(at(i => ({ temp: i < 28 ? 3 : -5, precip: i > 22 && i < 28 ? 2 : 0 }), 30).label, 'Icy');
+  assert.equal(at(i => ({ temp: -6, precip: i > 24 ? 1 : 0, snow: i > 24 ? .7 : 0 }), 30).label, 'Snow-covered');
+  assert.equal(at(i => ({ temp: -1, precip: i === 29 ? .3 : 0, code: i === 29 ? 66 : 0 }), 30).label, 'Icy');
+  assert.equal(at(i => ({ temp: i < 20 ? -4 : 9, precip: i < 18 ? .5 : 0, snow: i < 18 ? .35 : 0, day: 1 }), 34).label, 'Dry');
+  assert.equal(at(() => ({ temp: 5 }), 60), null);
+}
 console.log('All planner tests passed');

@@ -153,7 +153,7 @@
 
   async function forecast(route, max) {
     const pts = P.samples(route, max), vars = 'temperature_2m,apparent_temperature,precipitation_probability,precipitation,snowfall,weather_code,wind_speed_10m,wind_gusts_10m,visibility,is_day';
-    let w = await getJSON(`${WX}?latitude=${pts.map(p => p.lat.toFixed(3))}&longitude=${pts.map(p => p.lon.toFixed(3))}&hourly=${vars}&timeformat=unixtime&timezone=auto&forecast_days=16`, 'weather');
+    let w = await getJSON(`${WX}?latitude=${pts.map(p => p.lat.toFixed(3))}&longitude=${pts.map(p => p.lon.toFixed(3))}&hourly=${vars}&timeformat=unixtime&timezone=auto&forecast_days=16&past_days=1`, 'weather');
     if (!Array.isArray(w)) w = [w];
     return w.map((x, i) => { const h = x.hourly; return { t: pts[i].t, tz: x.timezone, time: h.time, temp: h.temperature_2m, feels: h.apparent_temperature, pop: h.precipitation_probability, precip: h.precipitation, snow: h.snowfall, code: h.weather_code, wind: h.wind_speed_10m, gust: h.wind_gusts_10m, vis: h.visibility, day: h.is_day }; });
   }
@@ -404,7 +404,7 @@
     let failed = 0, failedCa = 0;
     const got = await Promise.all(pts.map(async s => {
       const p = P.at(mine.route, s.t), n = P.nameAt(p.lat, p.lon, TOWNS), list = [];
-      let canada = !!n && n.region === 'Canada';
+      let canada = !!n && !!n.ca;
       try {
         const r = await fetch(`https://api.weather.gov/alerts/active?point=${+p.lat.toFixed(4)},${+p.lon.toFixed(4)}`);
         if (r.ok) list.push(...(await r.json()).features.map(f => f.properties));
@@ -651,7 +651,7 @@
     const days = plan.days.map((d, di) => {
       const passed = new Set();
       const rows = d.points.map((c, i) => {
-        const pos = P.at(trip.route, c.t), w = P.weatherAt(trip.series, c.t, c.utc), hz = P.hazard(w), tz = tzAt(c.t);
+        const sf = P.surface(trip.series, c.t, c.utc), pos = P.at(trip.route, c.t), w = P.weatherAt(trip.series, c.t, c.utc), hz = P.hazard(w), tz = tzAt(c.t);
         const prevTz = i ? tzAt(d.points[i - 1].t) : (di ? tz : null);
         let name = c.t === 0 ? trip.from.name : c.t >= trip.route.total ? trip.to.name : c.end && d.night && d.night.town ? d.night.town.name + ', ' + d.night.town.region : di && c.start && plan.days[di - 1].night.town ? plan.days[di - 1].night.town.name + ', ' + plan.days[di - 1].night.town.region : near(pos);
         const via = trip.stops.filter(s => !passed.has(s) && s.t > (i ? d.points[i - 1].t : d.from - 1) && s.t <= c.t && !(d.night && s.t > d.to - 120));
@@ -662,7 +662,7 @@
           CODES[w.code] || 'Mixed', w.pop >= 10 ? w.pop + '% chance of precipitation' : '', 'wind ' + speed(w.wind) + (w.gust > w.wind * 1.4 && w.gust > 30 ? ', gusts ' + speed(w.gust) : ''),
           Math.abs(w.feels - w.temp) >= 4 ? 'feels like ' + deg(w.feels) : ''].filter(Boolean);
         return `<li data-k="${k}" style="--c:${col(hz.level)}"><time>${clock(c.utc, tz)}${tz !== prevTz && (prevTz === null || zone(c.utc, tz) !== zone(c.utc, prevTz)) ? `<small>${esc(zone(c.utc, tz))}</small>` : ''}</time><i class="lane"></i>${icon(w)}
-          <div class="where"><b>${esc(name)}</b><span>${hz.level ? `<em>${hz.label}.</em> ` : ''}${esc(bits.join(', '))}</span>${via.length ? `<span>Passed ${esc(via.map(s => s.name).join(', '))}</span>` : ''}</div><span class="deg">${w ? deg(w.temp) : '–'}</span></li>`;
+          <div class="where"><b>${esc(name)}</b><span>${hz.level ? `<em>${hz.label}.</em> ` : ''}${esc(bits.join(', '))}</span>${sf && sf.level > 1 ? `<span class="sf">${sf.label === 'Icy' ? 'Road likely icy' : /covered/.test(sf.label) ? 'Road likely snow-covered' : 'Some snow or slush likely on the road'}</span>` : ''}${via.length ? `<span>Passed ${esc(via.map(s => s.name).join(', '))}</span>` : ''}</div><span class="deg">${w ? deg(w.temp) : '–'}</span></li>`;
       }).join('');
       const a = P.at(trip.route, d.from), b = P.at(trip.route, d.to);
       let night = '';
@@ -690,11 +690,12 @@
     const best = ch.reduce((a, b) => { const h = P.parts(b.leave, startTz).hour; return h >= 5 && h < 20 && b.r.cost < a.r.cost ? b : a; }, cur);
     const past = o.leave < Date.now() / 1000 - H;
     const sameDay = dayName(plan.arrive, endTz) === dayName(plan.leave, startTz);
-    $('out').innerHTML = `<section class="sum"><h2>Arrive ${sameDay ? 'at' : fmt(plan.arrive, endTz, { weekday: 'long' }) + ' at'} ${clock(plan.arrive, endTz)}</h2>
+    drawMap.road = pavement(plan);
+    $('out').innerHTML = `${tintHtml()}<section class="sum"><h2>Arrive ${sameDay ? 'at' : fmt(plan.arrive, endTz, { weekday: 'long' }) + ' at'} ${clock(plan.arrive, endTz)}</h2>
       <p>${esc(trip.from.name)} to ${esc(trip.to.name)}: ${dist(trip.route.dist)}, ${dur(plan.drive)} of driving${nights ? `, ${nights} ${nights > 1 ? 'nights' : 'night'} on the way` : ''}.${rests > 60 ? ` The arrival time also includes ${dur(rests)} of rest breaks.` : ''}</p>
       ${past ? '<p class="warn care">That departure time has already passed.</p>' : ''}
       ${worstPt ? `<p class="warn ${worstPt.hz.level < 3 ? 'care' : ''}">Watch for ${worstPt.hz.label.toLowerCase()} around ${esc(worstPt.name.replace(/^Near /, ''))}, ${fmt(worstPt.utc, worstPt.tz, { weekday: 'long' })} at ${clock(worstPt.utc, worstPt.tz)}.</p>` : r.missing < r.n ? '<p>No rough weather in the forecast for the hours you’re driving.</p>' : ''}
-      ${r.missing ? `<p>${r.missing === r.n ? 'This trip is' : 'Part of this trip is'} outside the 16-day forecast. Check again closer to the day.</p>` : ''}${enough}${less ? `<p class="less"><button type="button" data-max="${less.h}">Drive up to ${less.h} hours a day</button> to save a night and arrive ${fmt(less.p.arrive, endTz, { weekday: 'long' })} at ${clock(less.p.arrive, endTz)}.</p>` : ''}${alertHtml(plan)}</section>${routesHtml(o)}
+      ${r.missing ? `<p>${r.missing === r.n ? 'This trip is' : 'Part of this trip is'} outside the 16-day forecast. Check again closer to the day.</p>` : ''}${enough}${less ? `<p class="less"><button type="button" data-max="${less.h}">Drive up to ${less.h} hours a day</button> to save a night and arrive ${fmt(less.p.arrive, endTz, { weekday: 'long' })} at ${clock(less.p.arrive, endTz)}.</p>` : ''}${alertHtml(plan)}</section>${roadsHtml(drawMap.road)}${routesHtml(o)}
       ${ch.length > 1 ? `<details class="leave" id="cmp"${wasOpen ? ' open' : ''}><summary>${best !== cur && !cur.r.missing && best.r.cost < cur.r.cost ? `Leaving ${fmt(best.leave, startTz, { weekday: 'long' })} at ${clock(best.leave, startTz)} looks better` : 'Compare departure times'}</summary><div class="opts">${ch.map(c => `<button type="button" data-leave="${c.leave}" aria-pressed="${!c.h}"><span>${fmt(c.leave, startTz, { weekday: 'short' })} ${clock(c.leave, startTz)}<small>Arrive ${fmt(c.p.arrive, endTz, { weekday: 'short' })} ${clock(c.p.arrive, endTz)}</small></span><span>${c.r.missing ? 'Forecast incomplete' : c.r.rough ? `${c.r.worst.label}<small>${c.r.rough} rough ${c.r.rough > 1 ? 'hours' : 'hour'}</small>` : c.r.worst.label || 'Clear going'}</span></button>`).join('')}</div></details>` : ''}
       ${staysHtml(o)}
       ${days}`;
@@ -720,6 +721,38 @@
         <div>${stopLinks(s, 'Gas prices and hours', 'Places to eat')}</div></li>`;
     }).join('')}</ul></div>`;
   }
+  // ---------- road conditions ----------
+  let tint = 'weather'; try { tint = localStorage.getItem('road-weather-tint') || tint; } catch {}
+  // Likely pavement every 15 minutes of driving: {t, utc, tz, s}.
+  function pavement(plan) {
+    const out = [], brk = +$('breakMin').value * 60;
+    for (const d of plan.days) for (let t = d.from; ; t = Math.min(d.to, t + 900)) { const utc = d.leave + P.wall(t - d.from, brk); out.push({ t, utc, tz: tzAt(t), s: P.surface(trip.series, t, utc) }); if (t >= d.to) break; }
+    return out;
+  }
+  // States and provinces the route passes through, in order.
+  function regionsOn(route) {
+    const seen = [], n = Math.max(20, Math.ceil(route.total / 300)); let last = '';
+    for (let i = 0; i <= n; i++) {
+      const p = P.at(route, route.total * i / n), w = P.nameAt(p.lat, p.lon, TOWNS), r = w && (w.us || w.ca) ? w.region : '';
+      if (r && (r === last || i === 0 || i === n) && !seen.includes(r)) seen.push(r); // two samples running, so a town across a border river doesn't count
+      last = r;
+    }
+    return seen;
+  }
+  function roadsHtml(road) {
+    const runs = []; let miss = 0;
+    road.forEach((c, i) => { if (!c.s) { miss++; return; } const l = runs[runs.length - 1], p = road[i - 1]; if (l && p && p.s && p.s.label === c.s.label && c.utc - p.utc < 2 * H) l.b = c; else runs.push({ s: c.s, a: c, b: c }); });
+    const spot = c => { const p = P.at(trip.route, c.t), n = P.nameAt(p.lat, p.lon, TOWNS); return n ? n.name + ', ' + n.region : 'open road'; }, when = c => `${fmt(c.utc, c.tz, { weekday: 'short' })} ${clock(c.utc, c.tz)}`;
+    const bad = runs.filter(r => r.s.level > 1).sort((x, y) => y.s.level - x.s.level || (y.b.t - y.a.t) - (x.b.t - x.a.t)), show = bad.slice(0, 5).sort((x, y) => x.a.utc - y.a.utc), wet = runs.some(r => r.s.level === 1);
+    trip.regions = trip.regions || regionsOn(trip.route);
+    const links = trip.regions.filter(r => ROADS511[r]).map(r => `<a class="btn" href="${ROADS511[r][1]}" target="_blank" rel="noopener">${esc(ROADS511[r][0])}</a>`).join('');
+    return `<section class="roads"><h3>Road conditions</h3>
+      ${show.length ? `<ul>${show.map(r => { const a = spot(r.a), b = spot(r.b); return `<li><i style="background:var(--r${r.s.level})"></i><span><b>${r.s.label}</b> ${a === b ? 'near ' + esc(a) : 'from ' + esc(a) + ' to ' + esc(b)}, ${when(r.a)}${r.b.utc - r.a.utc > 900 ? ' to ' + when(r.b) : ''}</span></li>`; }).join('')}</ul>${bad.length > show.length ? `<p>And ${bad.length - show.length} shorter ${bad.length - show.length > 1 ? 'stretches' : 'stretch'}. Choose “Road conditions” at the top of the plan to see them all.</p>` : ''}` : miss === road.length ? '' : `<p>No snow or ice likely on the road${miss ? ' for the part we have a forecast for' : ''}.${wet ? ' Some of it may be wet.' : ''}</p>`}
+      ${miss ? '<p>Part of this trip is too far ahead to estimate.</p>' : ''}
+      <p class="soft">This is an estimate from the forecast, not a report. It can’t tell whether a road has been plowed, salted or closed, and bridges freeze first. ${links ? 'Check the official maps before you leave:' : 'Check the official road reports before you leave.'}</p>
+      ${links ? `<div class="talk">${links}</div>` : ''}</section>`;
+  }
+  const tintHtml = () => `<div class="tint"><div role="group" aria-label="What the route colors show"><button type="button" data-tint="weather" aria-pressed="${tint !== 'road'}">Weather</button><button type="button" data-tint="road" aria-pressed="${tint === 'road'}">Road conditions</button></div>${(tint === 'road' ? [['r0', 'Dry'], ['r1', 'Wet'], ['r2', 'Snow'], ['r3', 'Ice']] : [['l0', 'Good'], ['l1', 'Minor'], ['l2', 'Rough'], ['l3', 'Severe']]).map(([c, t]) => `<span><i style="background:var(--${c})"></i>${t}</span>`).join('')}</div>`;
   function drawMap(plan, pts, fit) {
     if (!map) {
       map = L.map('map', { scrollWheelZoom: false });
@@ -734,8 +767,8 @@
       $('map').addEventListener('click', onSpot);
     }
     layers.clearLayers();
-    const css = l => { const e = document.createElement('i'); e.style.color = col(l); document.body.append(e); const c = getComputedStyle(e).color; e.remove(); return c; };
-    const C = [0, 1, 2, 3].map(css), seg = Math.max(60, trip.route.total / 1500), line = [];
+    const css = (l, k = 'l') => { const e = document.createElement('i'); e.style.color = `var(--${k}${l})`; document.body.append(e); const c = getComputedStyle(e).color; e.remove(); return c; };
+    const C = [0, 1, 2, 3].map(l => css(l)), R = [0, 1, 2, 3].map(l => css(l, 'r')), seg = Math.max(60, trip.route.total / 1500), line = [];
     for (let t = 0; t < trip.route.total + seg; t += seg) { const p = P.at(trip.route, t); line.push([p.lat, p.lon]); }
     const bounds = L.latLngBounds(line);
     trip.group.list.forEach((t, k) => {
@@ -747,15 +780,26 @@
       L.polyline(l, { color: '#5b6670', weight: 5, bubblingMouseEvents: false }).addTo(layers).on('click', () => pickRoute(k)).bindTooltip('Via ' + esc(t.name || 'route ' + (k + 1)) + '. Tap to use this route.', { sticky: true });
     });
     L.polyline(line, { color: '#fff', weight: 9 }).addTo(layers);
+    if (tint === 'road') {
+      const road = drawMap.road;
+      for (let i = 0; i < road.length; i++) {
+        let j = i; const lv = c => c.s ? c.s.level : -1; while (j + 1 < road.length && lv(road[j + 1]) === lv(road[i])) j++;
+        const a = i ? (road[i - 1].t + road[i].t) / 2 : 0, b = j < road.length - 1 ? (road[j].t + road[j + 1].t) / 2 : trip.route.total, s = [];
+        for (let t = a; t < b; t += seg) { const p = P.at(trip.route, t); s.push([p.lat, p.lon]); }
+        const e = P.at(trip.route, b); s.push([e.lat, e.lon]);
+        L.polyline(s, { color: road[i].s ? R[road[i].s.level] : '#7a8794', weight: 7 }).addTo(layers); i = j;
+      }
+    }
     // Colour each stretch by the weather at the checkpoint nearest to it.
-    for (let i = 0; i < pts.length; i++) {
+    else for (let i = 0; i < pts.length; i++) {
       const a = i ? (pts[i - 1].t + pts[i].t) / 2 : 0, b = i < pts.length - 1 ? (pts[i].t + pts[i + 1].t) / 2 : trip.route.total, s = [];
       for (let t = a; t < b; t += seg) { const p = P.at(trip.route, t); s.push([p.lat, p.lon]); }
       const e = P.at(trip.route, b); s.push([e.lat, e.lon]);
       L.polyline(s, { color: C[pts[i].hz.level], weight: 5 }).addTo(layers);
     }
     pts.forEach((p, k) => {
-      p.m = L.circleMarker([p.lat, p.lon], { radius: 6, color: '#fff', weight: 2, fillColor: C[p.hz.level], fillOpacity: 1, bubblingMouseEvents: false }).addTo(layers)
+      const sf = tint === 'road' && P.surface(trip.series, p.t, p.utc);
+      p.m = L.circleMarker([p.lat, p.lon], { radius: tint === 'road' ? 3 : 6, color: '#fff', weight: tint === 'road' ? 1 : 2, fillColor: tint === 'road' ? (sf ? R[sf.level] : '#7a8794') : C[p.hz.level], fillOpacity: 1, bubblingMouseEvents: false }).addTo(layers)
         .bindPopup(`<b>${esc(p.name)}</b><br>${clock(p.utc, p.tz)}${p.w ? `, ${deg(p.w.temp)}, ${(CODES[p.w.code] || 'mixed').toLowerCase()}` : ''}${spotHtml(p.lat, p.lon)}`);
     });
     const pin = (lat, lon, txt, cls, title) => L.marker([lat, lon], { title, icon: L.divIcon({ className: 'pin ' + cls, html: txt, iconSize: [30, 30] }) }).addTo(layers);
@@ -783,6 +827,7 @@
   ['leave', 'overnight', ...FIELDS].forEach(i => $(i).addEventListener('change', () => { if (i !== 'units' && !NEEDS.includes(i)) picks = {}; change(); }));
   $('out').addEventListener('change', e => { if (e.target.dataset.count != null) { const id = e.target.id, w = stays[+e.target.dataset.count], v = +e.target.value; changeStays(() => { w.nights = v; }); return $(id)?.focus({ preventScroll: true }); } if (e.target.id === 'versus') { versus = trip.group.list[+e.target.value]; render(); return $('versus').focus({ preventScroll: true }); } if (e.target.dataset.own) return setNight(+e.target.dataset.n, e.target.dataset.own, e.target.value); if (e.target.dataset.night != null) { const n = +e.target.dataset.night; for (const k in picks) if (+k > n) delete picks[k]; picks[n] = e.target.value; render(); $('n' + n)?.focus(); } });
   $('out').addEventListener('click', e => {
+    if (e.target.dataset.tint) { tint = e.target.dataset.tint; try { localStorage.setItem('road-weather-tint', tint); } catch {} render(); return $('out').querySelector(`[data-tint=${tint}]`).focus({ preventScroll: true }); }
     if (e.target.dataset.drive != null) {
       const d = drawMap.plan.days[+e.target.dataset.drive];
       return Nav.start({ map, planLayers: layers, targets: shaped(d), halts: drawMap.halts.filter(s => s.day === +e.target.dataset.drive && !s.end).map(s => { const p = P.at(trip.route, s.t), town = stopTown(s); return { t: s.t, tz: s.tz, lat: p.lat, lon: p.lon, gas: s.gas, title: stopTitle(s) + (town ? ' in ' + town : ''), aloud: stopTitle(s) + ' stop', town: s.town ? s.town.name : '', links: stopLinks(s, 'Find gas', 'Find food') }; }), tripRoute: trip.route, getJSON, forecast, OSRM, icon, deg, clock, us, col, CODES, esc, tz: tzAt(d.to) });

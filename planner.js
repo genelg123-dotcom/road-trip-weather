@@ -227,7 +227,7 @@
   function parseTowns(raw) {
     const names = new Intl.DisplayNames(['en'], { type: 'region' }), seen = {};
     const place = r => /^[A-Z]/.test(r) ? r : seen[r] = seen[r] || names.of(r.toUpperCase());
-    return raw.split('\n').map(l => { const [name, region, lat, lon, pop] = l.split('|'); return { name, us: /^[A-Z]/.test(region), region: place(region), lat: +lat, lon: +lon, pop: +pop }; });
+    return raw.split('\n').map(l => { const [name, region, lat, lon, pop] = l.split('|'); const ca = region.startsWith('ca-'); return { name, us: /^[A-Z]/.test(region), ca, region: ca ? region.slice(3) : place(region), lat: +lat, lon: +lon, pop: +pop }; });
   }
   const STATES = 'AL Alabama,AK Alaska,AZ Arizona,AR Arkansas,CA California,CO Colorado,CT Connecticut,DE Delaware,DC District of Columbia,FL Florida,GA Georgia,HI Hawaii,ID Idaho,IL Illinois,IN Indiana,IA Iowa,KS Kansas,KY Kentucky,LA Louisiana,ME Maine,MD Maryland,MA Massachusetts,MI Michigan,MN Minnesota,MS Mississippi,MO Missouri,MT Montana,NE Nebraska,NV Nevada,NH New Hampshire,NJ New Jersey,NM New Mexico,NY New York,NC North Carolina,ND North Dakota,OH Ohio,OK Oklahoma,OR Oregon,PA Pennsylvania,RI Rhode Island,SC South Carolina,SD South Dakota,TN Tennessee,TX Texas,UT Utah,VT Vermont,VA Virginia,WA Washington,WV West Virginia,WI Wisconsin,WY Wyoming'
     .split(',').map(s => [s.slice(0, 2), s.slice(3)]);
@@ -442,6 +442,27 @@
     return { temp: s.temp[i], feels: s.feels[i], pop: s.pop[i], precip: s.precip[i] || 0, snow: s.snow[i] || 0,
       code: s.code[i], wind: s.wind[i], gust: s.gust[i], vis: s.vis[i], day: s.day[i] };
   }
+  // Likely state of the pavement, worked out from the 24 hours of weather before utc. An estimate: it can't
+  // know about plowing or salt. Level 0 dry, 1 wet, 2 snow, 3 ice; null without a forecast.
+  function surface(series, t, utc) {
+    let s = series[0];
+    for (const x of series) if (Math.abs(x.t - t) < Math.abs(s.t - t)) s = x;
+    const end = Math.round((utc - s.time[0]) / H);
+    if (end < 0 || end >= s.time.length || s.temp[end] == null) return null;
+    let wet = 0, snow = 0, ice = 0, road = 0; // mm of water
+    for (let i = Math.max(0, end - 24); i <= end; i++) {
+      const T = s.temp[i]; if (T == null) continue;
+      const fell = s.precip[i] || 0, flakes = Math.min(fell || Infinity, (s.snow[i] || 0) / .7), rain = Math.max(0, fell - flakes); // 7 cm of snow is 10 mm of water
+      road = T + (s.day[i] ? 1.5 : -1); // pavement runs warmer by day and colder by night
+      wet = wet * .5 - .05 - (s.day[i] ? .1 : 0); snow *= .85; ice *= .92; // runoff, drying, traffic
+      wet = Math.min(3, Math.max(0, wet)) + rain; snow += flakes;
+      if ([56, 57, 66, 67].includes(s.code[i])) { ice += Math.max(.3, rain); wet = 0; }
+      if (road > 1) { const m = road * .5, a = Math.min(snow, m), b = Math.min(ice, m); snow -= a; ice -= b; wet += a + b; }
+      else if (road < -.5) { ice += wet; wet = 0; }
+    }
+    const r = (level, label) => ({ level, label });
+    return ice > .2 ? r(3, 'Icy') : snow > 1.5 ? r(2, 'Snow-covered') : snow > .25 ? r(2, 'Some snow or slush') : wet > .1 ? r(1, 'Wet') : r(0, 'Dry');
+  }
   const rank = h => h.level * 2 + !/gusts/.test(h.label); // snow, ice and storms lead over wind
   function rate(p, series) {
     let worst = { level: 0, label: '' }, rough = 0, cost = 0, missing = 0, n = 0;
@@ -478,6 +499,6 @@
     return f;
   }
 
-  root.Planner = { parseRoads, pickRoad, onRoad, slotIn, facts, parts, localToUtc, nextClock, km, buildRoute, match, maneuvers, altCities, overlap, shapePoints, routeName, at, samples, parseTowns, roadStops, inside, canadaAlerts, splitPlace, plain, findTowns, stateName, rank, townsAlong, nameAt, wall, driveIn, plan, hazard, weatherAt, rate };
+  root.Planner = { parseRoads, pickRoad, onRoad, slotIn, facts, parts, localToUtc, nextClock, km, buildRoute, match, maneuvers, altCities, overlap, shapePoints, routeName, at, samples, parseTowns, surface, roadStops, inside, canadaAlerts, splitPlace, plain, findTowns, stateName, rank, townsAlong, nameAt, wall, driveIn, plan, hazard, weatherAt, rate };
   if (typeof module !== 'undefined') module.exports = root.Planner;
 })(typeof window !== 'undefined' ? window : globalThis);
