@@ -77,4 +77,13 @@ p = P.plan(route, { ...o, stays: [st(9)] }, tz, []); assert.deepEqual(names(p), 
 p = P.plan(route, { ...o, stays: [st(11)] }, tz, []); assert.deepEqual(names(p), ['auto', 'S11', 'auto', 'end']);
 p = P.plan(route, { ...o, overnight: false, stays: [st(5, { nights: 3 }), st(12)] }, tz, []); assert.deepEqual(names(p), ['S5', 'S12', 'end']);
 assert.equal(Math.floor((p.days[1].leave - p.days[0].arrive) / 86400), 2); assert.equal(loc(p.days[1].leave, 'America/Chicago'), 8);
+// Tapping a highway: close calls go to the bigger road, and the probe points sit on either side.
+const line = (cls, road, la) => ({ cls, road, pts: [[la, -99], [la, -98]], box: [la, -99, la, -98] }), net = [line(3, 'NE 2', 40.001), line(1, 'I 80', 40.004), line(1, 'I 76', 41)];
+const hit = P.pickRoad(net, 40, -98.5, 5); assert.equal(hit.road, 'I 80'); assert(Math.abs(hit.lon + 98.5) < .001 && hit.a.lon < -98.6 && hit.b.lon > -98.4);
+assert.equal(P.pickRoad(net, 40, -98.5, 5, 3).road, 'I 80'); assert.equal(P.pickRoad(net, 43, -98.5, 5), null);
+const step = (ref, la) => ({ ref, name: '', geometry: { coordinates: [[-98.5, la]] } });
+assert.equal(P.onRoad({ legs: [{ steps: [step('K 4', 40), step('I 80; US 6', 40.004), step('I 180', 40)] }] }, 'I 80', { lat: 40, lon: -98.5 }).lat, 40.004);
+global.window = { }; require('./vendor/roads.js'); const all = P.parseRoads(window.ROADS_RAW);
+assert.equal(P.pickRoad(all, 39.05, -98.4, 25, 1).road, 'I 70'); assert.equal(P.pickRoad(all, 41.0, -99.5, 60, 1).road, 'I 80');
+assert.deepEqual(P.slotIn([{ lat: 40, lon: -95 }], { lat: 40, lon: -100, x: 1 }, { lat: 40, lon: -105 }, { lat: 40, lon: -86 }).map(q => q.x), [1, undefined]);
 console.log('All planner tests passed');

@@ -10,12 +10,13 @@ It's a plain web page with no build step and no accounts or keys. Trips are save
 - `app.js`: the form, plan and map
 - `nav.js`: driving mode
 - `radar.js`: radar layer
-- `vendor/`: map library, font and town list, with their licenses
+- `pick.js`: choosing highways on the map
+- `vendor/`: map library, font, town list and highway list, with their licenses
 
 To run it locally: `python3 -m http.server`, then open http://localhost:8000
 
 ## Data
 
-Weather from Open-Meteo, alerts from the US National Weather Service, routes from OSRM, radar from the Iowa Environmental Mesonet, maps © OpenStreetMap contributors, towns from GeoNames (CC BY 4.0). The free services are for light, personal use.
+Weather from Open-Meteo, alerts from the US National Weather Service, routes from OSRM, radar from the Iowa Environmental Mesonet, maps © OpenStreetMap contributors, towns from GeoNames (CC BY 4.0), highways from Natural Earth (public domain). The free services are for light, personal use.
 
 Drive times are estimates and don't include traffic or closures.

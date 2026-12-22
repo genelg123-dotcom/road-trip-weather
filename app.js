@@ -219,22 +219,29 @@
     for (const t of g.list) if (t !== main && current()) await loadAlerts(t, 15);
   }
   // A route through towns the person picked. Returns the new route, or throws a message to show.
-  async function addOwn(towns, g, force) {
+  // Points that keep directions on route t: the highways the person tapped, plus a few where it leaves the fastest route.
+  function holds(t, from, to, gap) {
+    const main = t.group.list[0];
+    if (t === main) return [];
+    const taps = (t.own || []).filter(p => p.shape && p.road != null).map(p => ({ ...p, t: P.match(t.route, p.lat, p.lon).t, keep: true })).filter(p => p.t > from + 60 && p.t < to - 60);
+    return [...taps, ...P.shapePoints(t.route, main.route, from, to, gap).filter(p => !taps.some(q => P.km(p.lat, p.lon, q.lat, q.lon) < 15))];
+  }
+  async function addOwn(towns, g, force, ready) {
     const main = g.list[0], pts = [main.from, ...towns, main.to];
-    let j;
-    try { j = await getJSON(OSRM + pts.map(p => p.lon.toFixed(5) + ',' + p.lat.toFixed(5)).join(';') + '?overview=full&geometries=geojson&annotations=duration,distance', 'route'); }
+    let j = ready;
+    if (!j) try { j = await getJSON(OSRM + pts.map(p => p.lon.toFixed(5) + ',' + p.lat.toFixed(5)).join(';') + '?overview=full&geometries=geojson&annotations=duration,distance', 'route'); }
     catch (e) { if (e.data && e.data.code === 'NoRoute') throw new Error('There’s no driving route through those places.'); throw e; }
     const route = P.buildRoute(j.routes[0]), twin = g.list.find(o => Math.abs(o.route.total - route.total) < 300 && P.overlap(route, o.route) > .98);
     if (twin && !force) throw new Error(`That follows the same roads as the route ${twin.name ? 'via ' + twin.name : 'you have now'}. Pick a town on a different road.`);
     const series = await forecast(route, 24);
     if (!trip || trip.group !== g) throw new Error('The trip changed. Try again.');
-    const names = towns.filter(p => !p.shape).map(p => p.name.split(',')[0]), t = { ...makeTrip(j.routes[0], pts, series, route), group: g, own: towns };
-    t.name = names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names[0];
+    const names = [...new Set(towns.map(p => p.shape ? p.road : p.name.split(',')[0]).filter(Boolean))].slice(0, 4), t = { ...makeTrip(j.routes[0], pts, series, route), group: g, own: towns };
+    t.name = !names.length ? 'roads you picked' : names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names[0];
     g.list.push(t); render(!document.body.classList.contains('driving')); loadAlerts(t, 15);
     return t;
   }
   function ownHtml() {
-    return `<div class="talk"><button type="button" id="addOwn">Add your own route</button>${trip.group.list.map((t, k) => t.own ? `<button type="button" class="plain" data-drop="${k}">Remove ${esc(t.name)}</button>` : '').join('')}</div>`;
+    return `<div class="talk"><button type="button" id="pickMap">Choose highways on the map</button><button type="button" id="addOwn">Go through a town</button>${trip.group.list.map((t, k) => t.own ? `<button type="button" class="plain" data-drop="${k}">Remove ${esc(t.name)}</button>` : '').join('')}</div>`;
   }
   let own = [''];
   function drawOwn() {
@@ -272,6 +279,21 @@
     } catch (x) { msg(x.message); }
     finally { $('ownGo').disabled = false; }
   });
+
+  function openPicker() {
+    const old = trip, g = old.group, plain = ({ name, lat, lon, t }) => ({ name, lat, lon, t });
+    const start = old.own ? old.own : [...old.stops, ...staysOn(old).map(q => ({ ...q, name: q.name }))].sort((a, b) => a.t - b.t).filter((p, i, a) => !i || P.km(p.lat, p.lon, a[i - 1].lat, a[i - 1].lon) >= NEAR).map(plain);
+    Picker.open({ map, planLayers: layers, from: old.from, to: old.to, start, route: old.route, main: g.list[0].route, getJSON, OSRM, dur, dist, esc,
+      async done(pts, raw) {
+        const towns = pts.map(({ name, lat, lon, shape, road }) => shape ? { lat, lon, shape, road: road || '' } : { name, lat, lon });
+        const t = await addOwn(towns, g, !!old.own, raw);
+        // Changing one of your own routes replaces it.
+        if (old.own) { g.list = g.list.filter(q => q !== old); owns = owns.filter(w => w !== old.own); }
+        if (versus === old && old.own) versus = null;
+        owns.push(towns); trip = t; picks = {}; chosen = JSON.stringify(towns); save();
+        return () => { render(true); document.querySelector('.routes')?.scrollIntoView(); };
+      } });
+  }
 
   function routesHtml(o) {
     const g = trip.group;
@@ -465,14 +487,11 @@
     const w = { name: place.name.split(',')[0], region: place.region || place.name.split(',').slice(1).join(',').trim(), lat: place.lat, lon: place.lon, nights: count, spot: !!place.spot };
     let made = null, towns;
     if (m.off >= NEAR) { // off the route: go through it, keeping the rest of the way as it is
-      const main = mine.group.list[0], hold = mine === main ? [] : P.shapePoints(mine.route, main.route, 0, mine.route.total);
+      const main = mine.group.list[0], hold = holds(mine, 0, mine.route.total);
       const low = x => x.spot ? x.name[0].toLowerCase() + x.name.slice(1) : x.name;
       const kept = staysOn(mine).filter(q => !mine.stops.some(z => P.km(z.lat, z.lon, q.lat, q.lon) < NEAR)).map(q => ({ name: low(q), lat: q.lat, lon: q.lon, t: q.t }));
-      const seq = [...mine.stops, ...kept, ...hold].sort((a, b) => a.t - b.t), all = [mine.from, ...seq, mine.to], far = (a, b) => P.km(a.lat, a.lon, b.lat, b.lon);
-      let spot = 0, least = Infinity; // slot it in where it adds the least driving
-      for (let i = 0; i < all.length - 1; i++) { const add = far(all[i], w) + far(w, all[i + 1]) - far(all[i], all[i + 1]); if (add < least) { least = add; spot = i; } }
-      seq.splice(spot, 0, { name: low(w), lat: w.lat, lon: w.lon });
-      towns = seq.map(({ name, lat, lon, shape }) => shape ? { lat, lon, shape } : { name, lat, lon });
+      const seq = P.slotIn([...mine.stops, ...kept, ...hold].sort((a, b) => a.t - b.t), { name: low(w), lat: w.lat, lon: w.lon }, mine.from, mine.to);
+      towns = seq.map(({ name, lat, lon, shape, road }) => shape ? { lat, lon, shape, road } : { name, lat, lon });
       made = await addOwn(towns, mine.group, true);
       if (P.match(made.route, w.lat, w.lon).off >= NEAR) { mine.group.list = mine.group.list.filter(t => t !== made); render(); throw new Error('There’s no road close to that spot. Pick somewhere nearer a road.'); }
       if (trip !== mine) throw new Error('The route changed. Try again.');
@@ -543,14 +562,14 @@
   }
   // On a route that isn't the fastest, add points that keep directions on it.
   function shaped(d, gap) {
-    const list = dayTargets(d), main = trip.group.list[0];
-    if (trip === main) return list;
+    const list = dayTargets(d);
+    if (trip === trip.group.list[0]) return list;
     const end = list.pop();
-    return [...list, ...P.shapePoints(trip.route, main.route, d.from, d.to, gap)].sort((a, b) => a.t - b.t).concat(end);
+    return [...list, ...holds(trip, d.from, d.to, gap)].sort((a, b) => a.t - b.t).concat(end);
   }
   function gmaps(d) { // no origin: Google Maps starts from the phone's location; phones allow only three stops
     let list = shaped(d, Math.max(3600, (d.to - d.from) / 2));
-    while (list.length > 4 && list.some(p => p.shape)) list.splice(list.findIndex(p => p.shape), 1);
+    while (list.length > 4 && list.some(p => p.shape)) list.splice(list.some(p => p.shape && !p.keep) ? list.findIndex(p => p.shape && !p.keep) : list.findIndex(p => p.shape), 1);
     const all = list.map(p => p.lat.toFixed(5) + ',' + p.lon.toFixed(5)), end = all.pop();
     return 'https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=' + end + (all.length ? '&waypoints=' + encodeURIComponent(all.join('|')) : '');
   }
@@ -644,7 +663,7 @@
       layers = L.layerGroup().addTo(map);
       Radar.add(map);
       map.on('click', e => {
-        if (document.body.classList.contains('driving')) return;
+        if (document.body.matches('.driving, .picking')) return;
         const { lat, lng } = e.latlng.wrap(), n = P.nameAt(lat, lng, TOWNS);
         L.popup().setLatLng(e.latlng).setContent(`<b>${n ? (n.d < NEAR ? '' : 'Near ') + esc(n.name + ', ' + n.region) : 'This spot'}</b>${spotHtml(lat, lng)}`).openOn(map);
       });
@@ -681,7 +700,7 @@
     pin(trip.to.lat, trip.to.lon, '★', 'end', trip.to.name);
     drawMap.pts = pts; drawMap.plan = plan;
     map.invalidateSize();
-    if (fit && !document.body.classList.contains('driving')) map.fitBounds(bounds, { padding: [30, 30] });
+    if (fit && !document.body.matches('.driving, .picking')) map.fitBounds(bounds, { padding: [30, 30] });
   }
 
   function pickRoute(k) {
@@ -703,6 +722,7 @@
       return Nav.start({ map, planLayers: layers, targets: shaped(d), tripRoute: trip.route, getJSON, forecast, OSRM, icon, deg, clock, us, col, CODES, esc, tz: tzAt(d.to) });
     }
     if (e.target.id === 'addOwn') return openOwn();
+    if (e.target.id === 'pickMap') return openPicker();
     if (e.target.id === 'addStay') return openStay();
     if (e.target.dataset.unstay != null) { const i = +e.target.dataset.unstay; changeStays(() => stays.splice(i, 1)); return $('addStay').focus({ preventScroll: true }); }
     if (e.target.dataset.drop != null) {

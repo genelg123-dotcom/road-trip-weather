@@ -107,6 +107,55 @@
     }
     return scan(0, c.length - 1);
   }
+  // ---------- picking a highway on the map ----------
+  // raw: lines of "class|name|encoded line"; class 1 interstate, 2 US highway, 3 state highway.
+  function parseRoads(raw) {
+    return raw.split('\n').map(r => {
+      const i = r.indexOf('|'), j = r.indexOf('|', i + 1), s = r.slice(j + 1), pts = []; let k = 0, y = 0, x = 0;
+      const next = () => { let v = 0, sh = 0, c; do { c = s.charCodeAt(k++) - 63; v |= (c & 31) << sh; sh += 5; } while (c >= 32); return v & 1 ? ~(v >> 1) : v >> 1; };
+      const box = [90, 180, -90, -180];
+      while (k < s.length) { y += next(); x += next(); const la = y / 1000, lo = x / 1000; pts.push([la, lo]); box[0] = Math.min(box[0], la); box[1] = Math.min(box[1], lo); box[2] = Math.max(box[2], la); box[3] = Math.max(box[3], lo); }
+      return { cls: +r.slice(0, i), road: r.slice(i + 1, j), pts, box };
+    });
+  }
+  // Best highway for a tap within tol km; bigger roads win close calls. Also returns a point some way
+  // along the highway on each side (a, b), used to find the exact road and its two directions.
+  function pickRoad(roads, lat, lon, tol, maxClass = 3) {
+    const ky = 111.32, kx = ky * Math.cos(lat * Math.PI / 180), my = tol / ky, mx = tol / kx; let best = null;
+    for (const r of roads) {
+      if (r.cls > maxClass || lat < r.box[0] - my || lat > r.box[2] + my || lon < r.box[1] - mx || lon > r.box[3] + mx) continue;
+      for (let i = 1; i < r.pts.length; i++) {
+        const [p, q] = [r.pts[i - 1], r.pts[i]], x = (p[1] - lon) * kx, y = (p[0] - lat) * ky, dx = (q[1] - p[1]) * kx, dy = (q[0] - p[0]) * ky, len = dx * dx + dy * dy;
+        const f = len ? Math.min(1, Math.max(0, -(x * dx + y * dy) / len)) : 0, d = Math.hypot(x + f * dx, y + f * dy), score = d / tol + (r.cls - 1) * .2;
+        if (d <= tol && (!best || score < best.score)) best = { score, r, i, lat: p[0] + (q[0] - p[0]) * f, lon: p[1] + (q[1] - p[1]) * f };
+      }
+    }
+    if (!best) return null;
+    const { r, i } = best, reach = r.cls === 1 ? 12 : 6;
+    const walk = (k, step) => {
+      let at = [best.lat, best.lon], left = reach;
+      for (; k >= 0 && k < r.pts.length; k += step) { const d = km(at[0], at[1], r.pts[k][0], r.pts[k][1]); if (d >= left) { const f = left / d; return { lat: at[0] + (r.pts[k][0] - at[0]) * f, lon: at[1] + (r.pts[k][1] - at[1]) * f }; } left -= d; at = r.pts[k]; }
+      return { lat: at[0], lon: at[1] };
+    };
+    return { road: r.road, lat: best.lat, lon: best.lon, a: walk(i - 1, -1), b: walk(i, 1) };
+  }
+  // The point nearest p on the part of a short route (with steps) that is signed as the wanted highway.
+  function onRoad(raw, road, p) {
+    const num = new RegExp('(^|[^0-9A-Z])' + road.split(' ').pop().replace(/[^0-9A-Z]/gi, '') + '([^0-9]|$)', 'i'); let best = null;
+    for (const l of raw.legs) for (const s of l.steps) {
+      if (!num.test(s.ref || '') && !num.test(s.name || '')) continue;
+      for (const [lon, lat] of s.geometry.coordinates) { const d = km(lat, lon, p.lat, p.lon); if (!best || d < best.d) best = { lat, lon, d }; }
+    }
+    return best && best.d < 6 ? { lat: best.lat, lon: best.lon } : null;
+  }
+  // Put w into seq where it adds the least distance.
+  function slotIn(seq, w, from, to) {
+    const all = [from, ...seq, to], far = (a, b) => km(a.lat, a.lon, b.lat, b.lon);
+    let spot = 0, least = Infinity;
+    for (let i = 0; i < all.length - 1; i++) { const add = far(all[i], w) + far(w, all[i + 1]) - far(all[i], all[i + 1]); if (add < least) { least = add; spot = i; } }
+    return [...seq.slice(0, spot), w, ...seq.slice(spot)];
+  }
+
   // ---------- other routes ----------
   // Cities well off the current road that could anchor a different way from a to b.
   function altCities(route, a, b, towns, max = 3) {
@@ -355,6 +404,6 @@
     return f;
   }
 
-  root.Planner = { facts, parts, localToUtc, nextClock, km, buildRoute, match, maneuvers, altCities, overlap, shapePoints, routeName, at, samples, parseTowns, findTowns, stateName, rank, townsAlong, nameAt, wall, driveIn, plan, hazard, weatherAt, rate };
+  root.Planner = { parseRoads, pickRoad, onRoad, slotIn, facts, parts, localToUtc, nextClock, km, buildRoute, match, maneuvers, altCities, overlap, shapePoints, routeName, at, samples, parseTowns, findTowns, stateName, rank, townsAlong, nameAt, wall, driveIn, plan, hazard, weatherAt, rate };
   if (typeof module !== 'undefined') module.exports = root.Planner;
 })(typeof window !== 'undefined' ? window : globalThis);
