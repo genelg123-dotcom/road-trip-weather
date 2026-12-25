@@ -7,7 +7,7 @@
 <meta name="description" content="Hour-by-hour weather along your drive, with overnight stops worked out for you.">
 <meta name="theme-color" content="#00427a">
 <link rel="icon" href="icon.svg"><link rel="apple-touch-icon" href="icon-180.png"><meta name="apple-mobile-web-app-title" content="Road weather"><link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="vendor/leaflet.css"><link rel="stylesheet" href="style.css?v=7">
+<link rel="stylesheet" href="vendor/leaflet.css"><link rel="stylesheet" href="style.css?v=8">
 </head>
 <body>
 <p id="trouble" hidden></p>
@@ -41,7 +41,7 @@ window.addEventListener('error', function (e) { if (e.message && !window.appRead
       <p>These stops happen during your rest breaks, so they don’t add time. If you like to sit down to eat, choose longer rest breaks.</p>
     </details>
     <p id="longDay" hidden>That’s a long day at the wheel. Share the driving, and stop if anyone gets sleepy.</p>
-    <button id="go">Plan my drive</button>
+    <div class="goRow"><button id="go">Plan my drive</button><button type="button" id="goDrive">Start driving</button></div>
     <p id="msg" role="status"></p>
   </form>
 </header>
@@ -56,6 +56,7 @@ window.addEventListener('error', function (e) { if (e.message && !window.appRead
     <div id="ahead"></div>
     <div class="eta"><div><b id="eta">–</b><span id="etaTo"></span></div><div><b id="left">–</b><span id="leftTime"></span></div></div>
     <div class="ctl"><button type="button" id="navZoom">See farther</button><button type="button" id="navVoice" aria-pressed="true">Voice on</button><button type="button" id="navEnd">End</button></div>
+    <button type="button" id="navMore" aria-expanded="false" aria-label="More information and buttons"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 15l7-7 7 7" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
   </div>
   <button type="button" id="recenter" hidden>Back to my location</button>
 </section>
@@ -88,6 +89,6 @@ window.addEventListener('error', function (e) { if (e.message && !window.appRead
   <p>Drive times don’t include live traffic or road closures. Check local alerts before you leave.</p>
   <p>Weather by <a href="https://open-meteo.com/">Open-Meteo</a>. US alerts by the <a href="https://www.weather.gov/">National Weather Service</a>. Canadian alerts by <a href="https://weather.gc.ca/">Environment and Climate Change Canada</a>. Routes by <a href="https://project-osrm.org/">OSRM</a>. Radar by <a href="https://mesonet.agron.iastate.edu/">Iowa Environmental Mesonet</a>. Map data © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>. Towns from <a href="https://www.geonames.org/">GeoNames</a>. Highways from <a href="https://www.naturalearthdata.com/">Natural Earth</a>.</p>
 </footer>
-<script src="vendor/leaflet.js"></script><script src="vendor/towns.js?v=3"></script><script src="roads511.js?v=7"></script><script src="planner.js?v=7"></script><script src="radar.js?v=7"></script><script src="nav.js?v=7"></script><script src="pick.js?v=7"></script><script src="app.js?v=7"></script>
+<script src="vendor/leaflet.js"></script><script src="vendor/towns.js?v=3"></script><script src="roads511.js?v=8"></script><script src="planner.js?v=8"></script><script src="radar.js?v=8"></script><script src="nav.js?v=8"></script><script src="pick.js?v=8"></script><script src="app.js?v=8"></script>
 </body>
 </html>

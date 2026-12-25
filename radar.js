@@ -25,8 +25,10 @@ window.Radar = (() => {
     const c = L.control({ position: 'topright' });
     c.onAdd = () => {
       const d = L.DomUtil.create('div', 'radar');
-      d.innerHTML = '<button type="button"></button><button type="button">Play</button><span></span><div class="key">Light<i></i>Heavy</div>';
-      const [toggle, play] = d.querySelectorAll('button');
+      d.innerHTML = '<button type="button" class="open" aria-expanded="false">Radar</button><button type="button"></button><button type="button">Play</button><span></span><div class="key">Light<i></i>Heavy</div>';
+      const [open, toggle, play] = d.querySelectorAll('button');
+      // Folded down to one small button so it doesn't cover the map.
+      open.onclick = () => open.setAttribute('aria-expanded', d.classList.toggle('full'));
       ui = { toggle, play, when: d.querySelector('span'), key: d.querySelector('.key') };
       L.DomEvent.disableClickPropagation(d);
       toggle.onclick = () => { on = !on; try { localStorage.setItem(KEY, on ? 'on' : 'off'); } catch {} draw(); };

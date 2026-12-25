@@ -12,7 +12,8 @@
   let stays = [], staysRev = 0; // nights the person added: {name, region, lat, lon, nights}
   let chosen = '';              // which of their own routes was picked, to restore after a reload
   let versus = null; // the route being weighed against the chosen one
-  let picks = {}, run = 0, map, layers;
+  let picks = {}, run = 0, map, layers, plannedFor = '';
+  const placesKey = () => places.every(Boolean) ? places.map(p => p.lat + ',' + p.lon).join(';') : '';
 
   // ---------- form ----------
   for (let h = 3; h <= 24; h++) $('maxDrive').add(new Option(h + ' hours', h, h === 8, h === 8));
@@ -160,8 +161,8 @@
 
   // ---------- load a trip ----------
   async function loadTrip() {
-    const id = ++run, btn = $('go');
-    btn.disabled = true;
+    const id = ++run, busy = on => { $('go').disabled = $('goDrive').disabled = on; };
+    busy(true);
     try {
       for (let i = 0; i < places.length; i++) if (!places[i]) {
         const q = $('p' + i).value.trim();
@@ -188,9 +189,11 @@
       picks = {}; save(); say();
       $('empty').hidden = true; $('main').hidden = false;
       render(true); loadAlerts(trip); findRoutes(trip, o.routes.slice(1), [...places]);
+      plannedFor = placesKey();
       if (innerWidth < 960) $('main').scrollIntoView({ behavior: 'smooth' });
+      return true;
     } catch (e) { if (id === run) say(e.message); }
-    finally { if (id === run) btn.disabled = false; }
+    finally { if (id === run) busy(false); }
   }
 
   // pts: every point sent to the router; ones marked shape only steer the route.
@@ -752,13 +755,16 @@
       <p class="soft">This is an estimate from the forecast, not a report. It can’t tell whether a road has been plowed, salted or closed, and bridges freeze first. ${links ? 'Check the official maps before you leave:' : 'Check the official road reports before you leave.'}</p>
       ${links ? `<div class="talk">${links}</div>` : ''}</section>`;
   }
-  const tintHtml = () => `<div class="tint"><div role="group" aria-label="What the route colors show"><button type="button" data-tint="weather" aria-pressed="${tint !== 'road'}">Weather</button><button type="button" data-tint="road" aria-pressed="${tint === 'road'}">Road conditions</button></div>${(tint === 'road' ? [['r0', 'Dry'], ['r1', 'Wet'], ['r2', 'Snow'], ['r3', 'Ice']] : [['l0', 'Good'], ['l1', 'Minor'], ['l2', 'Rough'], ['l3', 'Severe']]).map(([c, t]) => `<span><i style="background:var(--${c})"></i>${t}</span>`).join('')}</div>`;
+  const tintHtml = () => `<div class="tint"><div role="group" aria-label="What the route colors show"><button type="button" data-tint="weather" aria-pressed="${tint !== 'road'}">Weather</button><button type="button" data-tint="road" aria-pressed="${tint === 'road'}">Road conditions</button></div><button type="button" id="bigger">Full-screen map</button>${(tint === 'road' ? [['r0', 'Dry'], ['r1', 'Wet'], ['r2', 'Snow'], ['r3', 'Ice']] : [['l0', 'Good'], ['l1', 'Minor'], ['l2', 'Rough'], ['l3', 'Severe']]).map(([c, t]) => `<span><i style="background:var(--${c})"></i>${t}</span>`).join('')}</div>`;
   function drawMap(plan, pts, fit) {
     if (!map) {
-      map = L.map('map', { scrollWheelZoom: false });
+      map = L.map('map', { scrollWheelZoom: false, zoomControl: false });
       L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(map);
       layers = L.layerGroup().addTo(map);
       Radar.add(map);
+      const x = L.control({ position: 'topleft' });
+      x.onAdd = () => { const b = L.DomUtil.create('button', 'shrink'); b.type = 'button'; b.textContent = 'Close map'; L.DomEvent.disableClickPropagation(b); b.onclick = () => bigMap(false); return b; };
+      x.addTo(map); L.control.zoom({ position: 'topleft' }).addTo(map);
       map.on('click', e => {
         if (document.body.matches('.driving, .picking')) return;
         const { lat, lng } = e.latlng.wrap(), n = P.nameAt(lat, lng, TOWNS);
@@ -817,6 +823,27 @@
   }
 
   // ---------- events ----------
+  function drive(i) {
+    bigMap(false);
+    const d = drawMap.plan.days[i];
+    Nav.start({ map, planLayers: layers, targets: shaped(d), halts: drawMap.halts.filter(s => s.day === i && !s.end).map(s => { const p = P.at(trip.route, s.t), town = stopTown(s); return { t: s.t, tz: s.tz, lat: p.lat, lon: p.lon, gas: s.gas, title: stopTitle(s) + (town ? ' in ' + town : ''), aloud: stopTitle(s) + ' stop', town: s.town ? s.town.name : '', links: stopLinks(s, 'Find gas', 'Find food') }; }), tripRoute: trip.route, getJSON, forecast, OSRM, icon, deg, clock, us, col, CODES, esc, tz: tzAt(d.to) });
+  }
+  // Drive from the form: plan first if this trip isn't planned yet, then start whichever day it is now.
+  $('goDrive').onclick = async () => {
+    if (!trip || plannedFor !== placesKey()) {
+      Nav.unlock(); // phones only allow speech that begins on a tap, and planning takes a moment
+      if (!await loadTrip()) return;
+    }
+    const now = Date.now() / 1000, days = drawMap.plan.days; let i = 0;
+    if (now < drawMap.plan.arrive + 12 * H) days.forEach((d, k) => { if (now > d.leave - 2 * H) i = k; });
+    drive(i);
+  };
+  function bigMap(on) {
+    if (!map || document.body.classList.contains('big') === on) return;
+    document.body.classList.toggle('big', on); map.invalidateSize(); map.scrollWheelZoom[on ? 'enable' : 'disable']();
+    if (!on) $('map').scrollIntoView({ block: 'nearest' });
+  }
+  addEventListener('keydown', e => { if (e.key === 'Escape') bigMap(false); });
   $('form').addEventListener('submit', e => { e.preventDefault(); loadTrip(); });
   const unitUi = () => document.querySelectorAll('.unit').forEach(e => { e.textContent = us() ? 'miles' : 'km'; });
   $('units').addEventListener('change', () => { for (const i of ['gasIn', 'gasEvery']) if (+$(i).value) $(i).value = Math.round($(i).value * (us() ? .621371 : 1.609344)); unitUi(); });
@@ -827,10 +854,10 @@
   ['leave', 'overnight', ...FIELDS].forEach(i => $(i).addEventListener('change', () => { if (i !== 'units' && !NEEDS.includes(i)) picks = {}; change(); }));
   $('out').addEventListener('change', e => { if (e.target.dataset.count != null) { const id = e.target.id, w = stays[+e.target.dataset.count], v = +e.target.value; changeStays(() => { w.nights = v; }); return $(id)?.focus({ preventScroll: true }); } if (e.target.id === 'versus') { versus = trip.group.list[+e.target.value]; render(); return $('versus').focus({ preventScroll: true }); } if (e.target.dataset.own) return setNight(+e.target.dataset.n, e.target.dataset.own, e.target.value); if (e.target.dataset.night != null) { const n = +e.target.dataset.night; for (const k in picks) if (+k > n) delete picks[k]; picks[n] = e.target.value; render(); $('n' + n)?.focus(); } });
   $('out').addEventListener('click', e => {
+    if (e.target.id === 'bigger') return bigMap(true);
     if (e.target.dataset.tint) { tint = e.target.dataset.tint; try { localStorage.setItem('road-weather-tint', tint); } catch {} render(); return $('out').querySelector(`[data-tint=${tint}]`).focus({ preventScroll: true }); }
     if (e.target.dataset.drive != null) {
-      const d = drawMap.plan.days[+e.target.dataset.drive];
-      return Nav.start({ map, planLayers: layers, targets: shaped(d), halts: drawMap.halts.filter(s => s.day === +e.target.dataset.drive && !s.end).map(s => { const p = P.at(trip.route, s.t), town = stopTown(s); return { t: s.t, tz: s.tz, lat: p.lat, lon: p.lon, gas: s.gas, title: stopTitle(s) + (town ? ' in ' + town : ''), aloud: stopTitle(s) + ' stop', town: s.town ? s.town.name : '', links: stopLinks(s, 'Find gas', 'Find food') }; }), tripRoute: trip.route, getJSON, forecast, OSRM, icon, deg, clock, us, col, CODES, esc, tz: tzAt(d.to) });
+      return drive(+e.target.dataset.drive);
     }
     if (e.target.id === 'addOwn') return openOwn();
     if (e.target.id === 'pickMap') return openPicker();

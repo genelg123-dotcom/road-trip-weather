@@ -35,6 +35,7 @@ window.Nav = (() => {
   function start(ctx) {
     if (x) return;
     x = { ...ctx, left: [...ctx.targets], halts: [...(ctx.halts || [])], layer: L.layerGroup().addTo(ctx.map), follow: true, zoom: 16, off: 0, last: 0, said: {} };
+    $('dash').classList.remove('full'); $('navMore').setAttribute('aria-expanded', false);
     document.body.classList.add('driving'); $('nav').hidden = false; $('recenter').hidden = true;
     $('ahead').innerHTML = $('halt').innerHTML = ''; $('eta').textContent = $('left').textContent = '–'; $('etaTo').textContent = $('leftTime').textContent = '';
     $('navZoom').textContent = 'See farther';
@@ -42,7 +43,10 @@ window.Nav = (() => {
     arrow(null); text('', 'Finding your location…');
     speak('Starting directions'); // speaking on the tap is what lets phones play later prompts
     awake();
-    x.map.on('dragstart', unfollow);
+    x.map.on('dragstart', unfollow); x.map.on('zoomstart', zoomStart); x.map.on('zoomend', zoomEnd);
+    // Zoom around the car while driving, and let the wheel work.
+    x.was = { touchZoom: x.map.options.touchZoom, doubleClickZoom: x.map.options.doubleClickZoom, scrollWheelZoom: x.map.options.scrollWheelZoom };
+    Object.assign(x.map.options, { touchZoom: 'center', doubleClickZoom: 'center', scrollWheelZoom: 'center' }); x.map.scrollWheelZoom.enable();
     if (!navigator.geolocation) return text('', 'This browser can’t share your location.');
     x.watch = navigator.geolocation.watchPosition(onFix, e => {
       if (!x) return;
@@ -55,11 +59,15 @@ window.Nav = (() => {
     if (!x) return;
     navigator.geolocation?.clearWatch(x.watch); clearTimeout(x.retry);
     window.speechSynthesis?.cancel(); lock?.release?.().catch(() => {}); lock = null;
-    x.map.off('dragstart', unfollow); x.layer.remove(); x.planLayers.addTo(x.map);
+    x.map.off('dragstart', unfollow); x.map.off('zoomstart', zoomStart); x.map.off('zoomend', zoomEnd); Object.assign(x.map.options, x.was); x.map.scrollWheelZoom.disable(); x.layer.remove(); x.planLayers.addTo(x.map);
     const m = x.map, pl = x.planLayers; x = null;
     document.body.classList.remove('driving'); $('nav').hidden = true; m.invalidateSize();
     const b = L.latLngBounds([]); pl.eachLayer(l => l.getBounds && b.extend(l.getBounds())); if (b.isValid()) m.fitBounds(b, { padding: [30, 30] });
   }
+  // Whatever zoom the person picks is kept as the car moves.
+  const zoomUi = () => { $('navZoom').textContent = x.zoom > 11 ? 'See farther' : 'Close up'; };
+  function zoomStart() { x.zooming = true; }
+  function zoomEnd() { x.zooming = false; if (x.fix) { x.zoom = x.map.getZoom(); zoomUi(); } }
   function unfollow() { x.follow = false; $('recenter').hidden = false; }
 
   async function reroute(again) {
@@ -144,6 +152,7 @@ window.Nav = (() => {
     if (!s) { $('halt').innerHTML = ''; x.haltFor = null; return; }
     if (x.haltFor !== s) { x.haltFor = s; $('halt').innerHTML = `<p><b>${x.esc(s.title)}</b><span></span></p><div>${s.links}</div>`; } // keep the links still, so a tap always lands
     const d = Math.max(0, s.km - m.km);
+    $('halt').classList.toggle('near', d < 32); // the folded panel shows a stop only in the last 20 miles
     $('halt').querySelector('span').textContent = `In ${far(d)}, about ${x.clock(Date.now() / 1000 + Math.max(0, s.rt - m.t), s.tz)}`;
     if (!s.told && d < 16.5 && d > 1 && !(window.speechSynthesis && speechSynthesis.speaking)) { s.told = true; speak(`${s.aloud} in ${far(d, true)}${s.town ? ', at ' + s.town : ''}`); }
   }
@@ -169,7 +178,7 @@ window.Nav = (() => {
     const html = `<svg viewBox="0 0 44 44" style="transform:rotate(${Math.round(deg)}deg)"><circle cx="22" cy="22" r="20" fill="#fff"/><path d="M22 6 34 34 22 28 10 34z" fill="#c8202f"/></svg>`;
     if (!x.me) x.me = L.marker(ll, { zIndexOffset: 1000, icon: L.divIcon({ className: 'me', html, iconSize: [44, 44] }) }).addTo(x.layer);
     else { x.me.setLatLng(ll); const s = x.me.getElement()?.querySelector('svg'); if (s) s.style.transform = `rotate(${Math.round(deg)}deg)`; }
-    if (x.follow) x.map.setView(ll, x.zoom, { animate: false });
+    if (x.follow && !x.zooming) x.map.setView(ll, x.zoom, { animate: false });
   }
 
   // Keep map controls clear of the panels, whatever height they grow to.
@@ -178,6 +187,7 @@ window.Nav = (() => {
   $('navEnd').onclick = end;
   $('navVoice').onclick = e => { voice = !voice; e.target.textContent = voice ? 'Voice on' : 'Voice off'; e.target.setAttribute('aria-pressed', voice); if (!voice) window.speechSynthesis?.cancel(); };
   $('recenter').onclick = () => { x.follow = true; $('recenter').hidden = true; if (x.fix) x.map.setView([x.fix.lat, x.fix.lon], x.zoom); };
-  $('navZoom').onclick = e => { x.zoom = x.zoom === 16 ? 8 : 16; e.target.textContent = x.zoom === 16 ? 'See farther' : 'Close up'; x.follow = true; $('recenter').hidden = true; if (x.fix) x.map.setView([x.fix.lat, x.fix.lon], x.zoom); };
-  return { start, end };
+  $('navZoom').onclick = () => { x.follow = true; $('recenter').hidden = true; x.zoom = x.zoom > 11 ? 8 : 16; if (x.fix) x.map.setView([x.fix.lat, x.fix.lon], x.zoom); zoomUi(); };
+  $('navMore').onclick = () => $('navMore').setAttribute('aria-expanded', $('dash').classList.toggle('full'));
+  return { start, end, unlock: () => speak('Planning your drive') };
 })();
